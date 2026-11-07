@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+.env
+terraform.tfvars
+.tfstate
+.tfstate.*
+.terraform/
+scope.txt
+.vscode/
