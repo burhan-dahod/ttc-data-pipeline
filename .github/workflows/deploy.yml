@@ -54,6 +54,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_REGION: "us-east-2"
           TF_VAR_bronze_bucket_name: "ttc-data-bronze-951928130946-us-east-2-an"
+          TF_VAR_silver_bucket_name: "ttc-data-silver-951928130946-us-east-2-an"
+          TF_VAR_glue_silver_database_name: "ttc_silver_db"
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
         run: |
           cd terraform
