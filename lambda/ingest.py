@@ -38,6 +38,7 @@ def fetch_and_store_bronze():
     # Define S3 Partition Key Path: year=YYYY/month=MM/day=DD/
     now = datetime.now(timezone.utc)
     s3_key = (
+        f"vehicles/"
         f"year={now.year}/month={now.month:02d}/day={now.day:02d}/"
         f"ttc_vehicles_{int(now.timestamp())}.json"
     )
