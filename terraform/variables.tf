@@ -12,7 +12,6 @@ variable "bronze_bucket_name" {
 variable "silver_bucket_name" {
   type        = string
   description = "The S3 bucket name for silver layer data"
-  default     = "ttc-data-silver-951928130946-us-east-2-an"
 }
 
 variable "glue_silver_database_name" {
