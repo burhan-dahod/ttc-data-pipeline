@@ -20,7 +20,7 @@ def read_latest_bronze_file():
   try:
     # 1. Generate today's partition prefix path
     now = datetime.now(timezone.utc)
-    prefix = f"year={now.year}/month={now.month:02d}/day={now.day:02d}/"
+    prefix = f"vehicles/year={now.year}/month={now.month:02d}/day={now.day:02d}/"
 
     print(f"Listing objects in s3://{S3_BUCKET_NAME}/{prefix}...")
 

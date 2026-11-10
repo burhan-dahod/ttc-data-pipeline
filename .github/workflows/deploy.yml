@@ -30,10 +30,10 @@ jobs:
       # Install requirements and package code into a Linux-compatible zip
       - name: Build Lambda Deployment Package
         run: |
-          cd lambda
+          cd lambdas/bronze/vehicles
           pip install -r requirements.txt -t .
-          zip -r ../deployment_package.zip .
-          cd ..
+          zip -r ../../../deployment_package.zip .
+          cd ../../..
 
       # Install Terraform CLI on the runner
       - name: Setup Terraform
