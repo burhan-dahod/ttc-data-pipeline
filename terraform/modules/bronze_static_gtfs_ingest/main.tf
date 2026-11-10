@@ -6,6 +6,7 @@ resource "aws_lambda_function" "static_ingest" {
   handler       = "lambda_function.lambda_handler"
   runtime       = "python3.11"
   timeout       = 60
+  memory_size   = 512
 
   environment {
     variables = {
