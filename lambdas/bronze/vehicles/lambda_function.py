@@ -1,5 +1,5 @@
 # lambda_function.py
-from lambdas.bronze.vehicles.ingest import fetch_and_store_bronze
+from ingest import fetch_and_store_bronze
 
 
 def lambda_handler(event, context):
