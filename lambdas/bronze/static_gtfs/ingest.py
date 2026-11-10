@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-import io
 import zipfile
 import boto3
 import requests
@@ -42,10 +41,14 @@ def fetch_and_store_bronze():
         "Could not locate a valid GTFS zip resource URL in the CKAN package."
     )
 
-  # Download the static GTFS zip archive into memory
-  print(f"Downloading static GTFS zip from: {zip_file_url}")
-  zip_response = requests.get(zip_file_url)
-  zip_response.raise_for_status()
+  # Stream download directly to Lambda's local /tmp directory to avoid RAM spikes
+  local_zip_path = "/tmp/surfacegtfs.zip"
+  print(f"Downloading static GTFS zip to {local_zip_path}...")
+  with requests.get(zip_file_url, stream=True) as r:
+    r.raise_for_status()
+    with open(local_zip_path, "wb") as f:
+      for chunk in r.iter_content(chunk_size=8192):
+        f.write(chunk)
 
   # Generate dynamic UTC year and month partition strings
   now = datetime.now(timezone.utc)
@@ -61,20 +64,21 @@ def fetch_and_store_bronze():
       "calendar.txt",
   }
 
-  # Extract files in-memory and stream them to the S3 bronze bucket
-  with zipfile.ZipFile(io.BytesIO(zip_response.content)) as z:
+  # Read and stream files directly from disk
+  with zipfile.ZipFile(local_zip_path, "r") as z:
     for filename in z.namelist():
-      # Normalize filename in case it includes a root folder path inside the archive
       base_filename = filename.split("/")[-1]
 
       if base_filename in required_files:
-        file_data = z.read(filename)
-
-        # Construct dynamic S3 key partition structure
         s3_key = f"static-gtfs/year={current_year}/month={current_month}/{base_filename}"
-
         print(f"Uploading {base_filename} to s3://{S3_BUCKET_NAME}/{s3_key}")
-        s3_client.put_object(Bucket=S3_BUCKET_NAME, Key=s3_key, Body=file_data)
+
+        with z.open(filename) as f_in:
+          s3_client.put_object(Bucket=S3_BUCKET_NAME, Key=s3_key, Body=f_in)
+
+  # Clean up local temp file
+  if os.path.exists(local_zip_path):
+    os.remove(local_zip_path)
 
   return {
       "statusCode": 200,
