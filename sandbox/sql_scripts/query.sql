@@ -50,4 +50,4 @@ HAVING unique_statuses > 1
 SELECT 
     *
 FROM read_parquet('./sandbox/local_silver_output/vehicles_silver.parquet')
-WHERE vehicle_id = '4424' AND timestamp = '1794204775'
+WHERE route_id = '505'

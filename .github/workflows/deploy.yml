@@ -28,11 +28,18 @@ jobs:
           aws-region: us-east-2
 
       # Install requirements and package code into a Linux-compatible zip
-      - name: Build Lambda Deployment Package
+      - name: Build bronze vehicles ingest package
         run: |
           cd lambdas/bronze/vehicles
           pip install -r requirements.txt -t .
-          zip -r ../../../deployment_package.zip .
+          zip -r ../../../deployment_package_bronze_vehicles.zip .
+          cd ../../..
+
+      - name: Build Static GTFS Ingest Package
+        run: |
+          cd lambdas/bronze/static_gtfs   # Update to match your static script folder path
+          pip install -r requirements.txt -t .
+          zip -r ../../../deployment_package_static_gtfs.zip .
           cd ../../..
 
       # Install Terraform CLI on the runner

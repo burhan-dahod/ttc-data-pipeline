@@ -1,3 +1,17 @@
+# Bronze S3 Bucket
+resource "aws_s3_bucket" "bronze_bucket" {
+  bucket = var.bronze_bucket_name
+}
+
+resource "aws_s3_bucket_public_access_block" "bronze_block" {
+  bucket = aws_s3_bucket.bronze_bucket.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
 # Silver Layer S3 Bucket for Cleaned Parquet/Delta Files
 resource "aws_s3_bucket" "silver_bucket" {
   bucket = var.silver_bucket_name
@@ -24,10 +38,4 @@ resource "aws_s3_bucket_public_access_block" "silver_block" {
   block_public_policy     = true
   ignore_public_acls      = true
   restrict_public_buckets = true
-}
-
-# AWS Glue Catalog Database for Silver Tables & Athena Querying
-resource "aws_glue_catalog_database" "silver_db" {
-  name        = var.glue_silver_database_name
-  description = "Glue catalog database for cleaned Silver layer tables"
 }
