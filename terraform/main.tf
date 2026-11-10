@@ -25,9 +25,16 @@ module "storage" {
   silver_bucket_name = var.silver_bucket_name
 }
 
-# Call Real-time Ingestion Module
-module "realtime_ingest" {
-  source             = "./modules/realtime_ingest"
+# Call bronze vehicles Ingestion Module
+module "bronze_vehicles_ingest" {
+  source             = "./modules/bronze_vehicles_ingest"
+  bronze_bucket_name = module.storage.bronze_bucket_name
+  lambda_role_arn    = var.lambda_role_arn
+}
+
+# Call bronze vehicles Ingestion Module
+module "bronze_static_gtfs_ingest" {
+  source             = "./modules/bronze_static_gtfs_ingest"
   bronze_bucket_name = module.storage.bronze_bucket_name
   lambda_role_arn    = var.lambda_role_arn
 }
