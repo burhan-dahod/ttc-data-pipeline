@@ -1,19 +1,26 @@
+# terraform/outputs.tf
+
 output "bronze_bucket_id" {
-  value       = aws_s3_bucket.bronze_bucket.id
+  value       = module.storage.bronze_bucket_name
   description = "The name of the S3 Bronze bucket"
 }
 
 output "silver_bucket_id" {
-  value       = aws_s3_bucket.silver_bucket.id
+  value       = module.storage.silver_bucket_name
   description = "The name of the S3 Silver bucket"
 }
 
 output "glue_silver_database_name" {
-  value       = aws_glue_catalog_database.silver_db.name
+  value       = module.processing.glue_silver_database_name
   description = "The name of the AWS Glue Catalog database for Silver"
 }
 
-output "lambda_function_name" {
-  value       = aws_lambda_function.bronze_ingest.function_name
-  description = "The name of the deployed Lambda function"
+output "vehicles_lambda_function_name" {
+  value       = module.bronze_vehicles_ingest.lambda_function_name
+  description = "The name of the deployed vehicles ingestion Lambda function"
+}
+
+output "static_lambda_function_name" {
+  value       = module.bronze_static_gtfs_ingest.lambda_function_name
+  description = "The name of the deployed static GTFS ingestion Lambda function"
 }
