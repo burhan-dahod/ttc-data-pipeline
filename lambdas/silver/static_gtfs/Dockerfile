@@ -1,13 +1,13 @@
 # Use the official AWS Lambda Python 3.11 runtime image
 FROM public.ecr.aws/lambda/python:3.11
 
-# Install system compiler tools required for building packages from source
+# Install system compiler and development tools
 RUN yum install -y gcc gcc-c++ make && yum clean all
 
 # Copy requirements file into the container
 COPY requirements.txt ${LAMBDA_TASK_ROOT}
 
-# Install dependencies specified in requirements.txt
+# Install pinned dependencies specified in requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy the Lambda function handler and data processing scripts into the task root
