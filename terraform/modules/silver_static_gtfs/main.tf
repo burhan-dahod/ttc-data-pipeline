@@ -77,7 +77,7 @@ resource "aws_lambda_function" "silver_static_gtfs" {
   package_type  = "Image"
   image_uri     = "${aws_ecr_repository.silver_static_gtfs_repo.repository_url}:latest"
   timeout       = 300
-  memory_size   = 1024
+  memory_size   = 4098
 
   environment {
     variables = {
