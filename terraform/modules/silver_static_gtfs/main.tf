@@ -81,7 +81,7 @@ resource "aws_lambda_function" "silver_static_gtfs" {
 
   environment {
     variables = {
-      BRONZE_BUCKET_NAME = var.bronze_bucket_arn # Or pass bronze bucket name if needed
+      BRONZE_BUCKET_NAME = var.bronze_bucket_name
       SILVER_BUCKET_NAME = var.silver_bucket_name
     }
   }

@@ -47,5 +47,5 @@ module "silver_static_gtfs" {
   bronze_bucket_arn         = module.storage.bronze_bucket_arn
   silver_bucket_arn         = module.storage.silver_bucket_arn
   silver_bucket_name        = module.storage.silver_bucket_name
-
+  bronze_bucket_name        = module.storage.bronze_bucket_name
 }

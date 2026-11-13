@@ -18,3 +18,5 @@ variable "silver_bucket_name" {
   type        = string
   description = "Name of the Silver S3 bucket for Lambda environment variables"
 }
+
+variable "bronze_bucket_name" { type = string }
