@@ -23,6 +23,7 @@ module "storage" {
   source             = "./modules/storage"
   bronze_bucket_name = var.bronze_bucket_name
   silver_bucket_name = var.silver_bucket_name
+  silver_lambda_arn  = module.silver_static_gtfs.silver_lambda_arn
 }
 
 # Call bronze vehicles Ingestion Module
@@ -39,8 +40,12 @@ module "bronze_static_gtfs_ingest" {
   lambda_role_arn    = var.lambda_role_arn
 }
 
-# Call Processing Module (Glue)
-module "processing" {
-  source                    = "./modules/processing"
+# Call silver_static_gtfs Module
+module "silver_static_gtfs" {
+  source                    = "./modules/silver_static_gtfs"
   glue_silver_database_name = var.glue_silver_database_name
+  bronze_bucket_arn         = module.storage.bronze_bucket_arn
+  silver_bucket_arn         = module.storage.silver_bucket_arn
+  silver_bucket_name        = module.storage.silver_bucket_name
+
 }

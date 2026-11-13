@@ -53,6 +53,36 @@ jobs:
         run: |
           cd terraform
           terraform init
+      
+      # Provision ECR Repo
+      - name: Terraform Apply ECR Repository
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: "us-east-2"
+          TF_VAR_bronze_bucket_name: "ttc-data-bronze-951928130946-us-east-2-an"
+          TF_VAR_silver_bucket_name: "ttc-data-silver-951928130946-us-east-2"
+          TF_VAR_glue_silver_database_name: "ttc_silver_db"
+          TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
+        run: |
+          cd terraform
+          terraform apply -auto-approve -target=module.silver_static_gtfs.aws_ecr_repository.silver_static_gtfs_repo
+
+      # Login to Amazon ECR
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Build & Push Docker Image
+      - name: Build, tag, and push Silver Static GTFS Docker image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REPOSITORY: ttc-silver-static-gtfs-repo
+          IMAGE_TAG: latest
+        working-directory: ./lambdas/silver/static_gtfs
+        run: |
+          docker build -t $REGISTRY/$REPOSITORY:$IMAGE_TAG .
+          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
 
       # Apply Terraform infrastructure using GitHub Secrets and TF_VARs
       - name: Terraform Apply

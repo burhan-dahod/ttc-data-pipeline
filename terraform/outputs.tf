@@ -11,7 +11,7 @@ output "silver_bucket_id" {
 }
 
 output "glue_silver_database_name" {
-  value       = module.processing.glue_silver_database_name
+  value       = module.silver_static_gtfs.glue_silver_database_name
   description = "The name of the AWS Glue Catalog database for Silver"
 }
 
