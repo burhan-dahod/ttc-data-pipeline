@@ -2,7 +2,7 @@
 FROM public.ecr.aws/lambda/python:3.11
 
 # Install system compiler tools required for building packages from source
-RUN dnf install -y gcc gcc-c++ make && yum clean all
+RUN yum install -y gcc gcc-c++ make && yum clean all
 
 # Copy requirements file into the container
 COPY requirements.txt ${LAMBDA_TASK_ROOT}
