@@ -49,6 +49,4 @@ resource "aws_s3_bucket_notification" "bronze_bucket_notification" {
     events              = ["s3:ObjectCreated:*"]
     filter_prefix       = "static_gtfs/" # Matches your Hive path structure
   }
-
-  depends_on = [aws_lambda_permission.allow_s3_bronze_trigger]
 }
