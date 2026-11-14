@@ -10,3 +10,6 @@ scope.txt
 .vscode/
 ttc_local.duckdb
 SurfaceGTFS.zip
+
+# Ignore all .ipynb files inside the lambdas directory
+lambdas/**/*.ipynb

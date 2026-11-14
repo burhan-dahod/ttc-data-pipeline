@@ -1,5 +1,5 @@
 # lambda_function.py
-from ingest import fetch_and_store_silver
+from ingest import process_bronze_feed_event
 
 def lambda_handler(event, context):
-    return fetch_and_store_silver()
+    return process_bronze_feed_event()

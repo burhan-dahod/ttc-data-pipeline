@@ -95,3 +95,17 @@ resource "aws_lambda_permission" "allow_s3_bronze_trigger" {
   principal     = "s3.amazonaws.com"
   source_arn    = var.bronze_bucket_arn
 }
+
+# S3 Bucket Notification to Trigger Lambda on Bronze Object Creation
+resource "aws_s3_bucket_notification" "bronze_bucket_notification" {
+  bucket = var.bronze_bucket_name
+
+  lambda_function {
+    lambda_function_arn = aws_lambda_function.silver_static_gtfs.arn
+    events              = ["s3:ObjectCreated:*"]
+    filter_prefix       = "static-gtfs/"
+  }
+
+  # Ensures AWS permissions are fully applied before S3 tries to trigger the Lambda
+  depends_on = [aws_lambda_permission.allow_s3_bronze_trigger]
+}
