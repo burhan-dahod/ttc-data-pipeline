@@ -232,4 +232,5 @@ if __name__ == "__main__":
             }
         }]
     }
+    print("running mock...")
     process_bronze_feed_event(mock_event)
