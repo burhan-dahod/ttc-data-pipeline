@@ -88,6 +88,7 @@ def fetch_and_store_bronze():
         "trips.txt",
         "stop_times.txt",
         "calendar.txt",
+        "feed_info.txt"
     }
 
     # 3. Read and stream files directly into versioned S3 partitions
