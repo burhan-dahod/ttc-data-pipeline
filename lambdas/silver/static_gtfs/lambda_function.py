@@ -2,4 +2,4 @@
 from ingest import process_bronze_feed_event
 
 def lambda_handler(event, context):
-    return process_bronze_feed_event()
+    return process_bronze_feed_event(event)
