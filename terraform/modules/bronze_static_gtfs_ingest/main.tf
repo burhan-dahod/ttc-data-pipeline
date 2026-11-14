@@ -1,7 +1,7 @@
 # Provision Lambda Function
 resource "aws_lambda_function" "static_ingest" {
   filename      = "${path.module}/../../../deployment_package_static_gtfs.zip" 
-  function_name = "ttc-static-gtfs-ingest-lambda"
+  function_name = "ttc-bronze-static-gtfs-ingest-lambda"
   role          = var.lambda_role_arn
   handler       = "lambda_function.lambda_handler"
   runtime       = "python3.11"
