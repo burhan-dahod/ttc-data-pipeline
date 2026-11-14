@@ -1,7 +1,7 @@
 # Provision Lambda Function
 resource "aws_lambda_function" "bronze_ingest" {
   filename      = "${path.module}/../../../deployment_package_bronze_vehicles.zip" 
-  function_name = "ttc-bronze-ingest-lambda"
+  function_name = "ttc-bronze-vehicles-ingest-lambda"
   role          = var.lambda_role_arn
   handler       = "lambda_function.lambda_handler"
   runtime       = "python3.11"
@@ -19,7 +19,7 @@ resource "aws_lambda_function" "bronze_ingest" {
 
 # Create an EventBridge rule that triggers every minute
 resource "aws_cloudwatch_event_rule" "bronze_schedule" {
-  name                = "ttc-bronze-ingest-schedule"
+  name                = "ttc-bronze-vehicles-ingest-schedule"
   description         = "Trigger TTC bronze ingestion Lambda periodically"
   schedule_expression = "rate(1 minute)"
 }

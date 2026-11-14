@@ -20,8 +20,8 @@ resource "aws_lambda_function" "static_ingest" {
 # EventBridge Rule: Triggers daily at 6:00 AM UTC
 # Format: cron(Minutes Hours Day-of-month Month Day-of-week Year)
 resource "aws_cloudwatch_event_rule" "static_schedule" {
-  name                = "ttc-static-gtfs-monthly-schedule"
-  description         = "Trigger TTC static GTFS ingestion Lambda on the first of every month"
+  name                = "ttc-bronze-static-gtfs-schedule"
+  description         = "Trigger TTC static GTFS ingestion Lambda daily at 6am UTC"
   schedule_expression = "cron(0 6 * * ? *)"
 }
 
