@@ -17,12 +17,12 @@ resource "aws_lambda_function" "static_ingest" {
   source_code_hash = filebase64sha256("${path.module}/../../../deployment_package_static_gtfs.zip")
 }
 
-# EventBridge Rule: Triggers at 00:00 UTC on the 1st day of every month
+# EventBridge Rule: Triggers daily at 6:00 AM UTC
 # Format: cron(Minutes Hours Day-of-month Month Day-of-week Year)
 resource "aws_cloudwatch_event_rule" "static_schedule" {
   name                = "ttc-static-gtfs-monthly-schedule"
   description         = "Trigger TTC static GTFS ingestion Lambda on the first of every month"
-  schedule_expression = "cron(0 0 1 * ? *)"
+  schedule_expression = "cron(0 6 * * ? *)"
 }
 
 # Point the EventBridge rule to the Lambda function as a target

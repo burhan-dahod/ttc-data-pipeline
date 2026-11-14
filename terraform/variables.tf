@@ -22,5 +22,5 @@ variable "glue_silver_database_name" {
 
 variable "lambda_role_arn" {
   type        = string
-  description = "The ARN of the IAM execution role you created for the Lambda function"
+  description = "The ARN of the IAM execution role created for the Lambda function"
 }
