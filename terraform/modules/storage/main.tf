@@ -47,6 +47,6 @@ resource "aws_s3_bucket_notification" "bronze_bucket_notification" {
   lambda_function {
     lambda_function_arn = var.silver_lambda_arn
     events              = ["s3:ObjectCreated:*"]
-    filter_prefix       = "static_gtfs/" # Matches your Hive path structure
+    filter_prefix       = "static-gtfs/"
   }
 }
