@@ -20,3 +20,9 @@ variable "silver_bucket_name" {
 }
 
 variable "bronze_bucket_name" { type = string }
+
+variable "image_tag" {
+  type        = string
+  description = "Docker image tag for the Silver Lambda container"
+  default     = "latest"
+}

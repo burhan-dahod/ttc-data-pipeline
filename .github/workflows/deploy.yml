@@ -78,11 +78,12 @@ jobs:
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           REPOSITORY: ttc-silver-static-gtfs-repo
-          IMAGE_TAG: latest
+          IMAGE_TAG: ${{ github.sha }}
         working-directory: ./lambdas/silver/static_gtfs
         run: |
-          docker build --platform linux/amd64 --provenance=false -t $REGISTRY/$REPOSITORY:$IMAGE_TAG .
+          docker build --platform linux/amd64 --provenance=false -t $REGISTRY/$REPOSITORY:$IMAGE_TAG -t $REGISTRY/$REPOSITORY:latest .
           docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+          docker push $REGISTRY/$REPOSITORY:latest
 
       # Apply Terraform infrastructure using GitHub Secrets and TF_VARs
       - name: Terraform Apply
@@ -94,6 +95,7 @@ jobs:
           TF_VAR_silver_bucket_name: "ttc-data-silver-951928130946-us-east-2"
           TF_VAR_glue_silver_database_name: "ttc_silver_db"
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
+          TF_VAR_image_tag: ${{ github.sha }}
         run: |
           cd terraform
           terraform apply -auto-approve

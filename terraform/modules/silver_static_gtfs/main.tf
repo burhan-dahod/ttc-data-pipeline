@@ -75,7 +75,7 @@ resource "aws_lambda_function" "silver_static_gtfs" {
   function_name = "ttc-silver-static-gtfs-lambda"
   role          = aws_iam_role.silver_lambda_role.arn
   package_type  = "Image"
-  image_uri     = "${aws_ecr_repository.silver_static_gtfs_repo.repository_url}:latest"
+  image_uri     = "${aws_ecr_repository.silver_static_gtfs_repo.repository_url}:${var.image_tag}"
   timeout       = 300
   memory_size   = 3008
 
