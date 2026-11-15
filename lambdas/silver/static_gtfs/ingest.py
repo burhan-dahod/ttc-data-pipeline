@@ -22,6 +22,7 @@ import boto3
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+from urllib.parse import unquote
 
 # %%
 s3_client = boto3.client("s3")
@@ -144,7 +145,8 @@ def process_bronze_feed_event(event):
     """Processes only the specific feed version folder triggered by the S3 event."""
     try:
         record = event["Records"][0]
-        s3_object_key = record["s3"]["object"]["key"]  # e.g., static-gtfs/feed_version=20261103/stops.txt
+        raw_key = record["s3"]["object"]["key"]
+        s3_object_key = unquote(raw_key)  # Decodes %3D back to =
         
         path_parts = s3_object_key.split("/")
         if len(path_parts) < 3:
