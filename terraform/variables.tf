@@ -24,3 +24,9 @@ variable "lambda_role_arn" {
   type        = string
   description = "The ARN of the IAM execution role created for the Lambda function"
 }
+
+variable "image_tag" {
+  type        = string
+  description = "Docker image tag passed from GitHub Actions CI/CD"
+  default     = "latest"
+}
