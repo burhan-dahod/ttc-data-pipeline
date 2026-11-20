@@ -1,3 +1,24 @@
+INSTALL httpfs;
+LOAD httpfs;
+INSTALL aws;
+LOAD aws;
+
+CREATE OR REPLACE SECRET silver_s3 (
+    TYPE s3,
+    PROVIDER credential_chain,
+    REGION 'us-east-2'
+);
+
+    
+COPY(
+    FROM(
+        DESCRIBE SELECT * FROM read_parquet('s3://ttc-data-silver-951928130946-us-east-2/calendar/feed_version=S1000544/part-000.parquet')
+    )
+) TO 'calendar.csv' (HEADER, DELIMITER ','); 
+    
+SELECT * FROM read_parquet('s3://ttc-data-silver-951928130946-us-east-2/calendar/feed_version=S1000544/part-000.parquet')-- WHERE location_type IS NOT NULL
+
+
 SELECT 
     vehicle_id,
     timestamp,

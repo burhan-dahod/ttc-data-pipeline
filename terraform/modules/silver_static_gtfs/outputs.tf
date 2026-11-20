@@ -12,3 +12,8 @@ output "silver_lambda_arn" {
   value       = aws_lambda_function.silver_static_gtfs.arn
   description = "ARN of the containerized Silver static GTFS Lambda function"
 }
+
+output "silver_catalog_table_names" {
+  value       = { for k, t in aws_glue_catalog_table.silver_tables : k => t.name }
+  description = "Map of Glue catalog table names created in the Silver database"
+}
