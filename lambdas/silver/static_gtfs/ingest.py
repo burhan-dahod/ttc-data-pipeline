@@ -23,9 +23,14 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 from urllib.parse import unquote
+from botocore.exceptions import ClientError
 
 # %%
 s3_client = boto3.client("s3")
+
+glue_client = boto3.client("glue", region_name=os.getenv("AWS_REGION", "us-east-2"))
+GLUE_SILVER_DATABASE_NAME = os.getenv("GLUE_SILVER_DATABASE_NAME", "ttc_silver_db")
+PARTITIONED_SILVER_TABLES = ["stops", "stop_times", "trips", "routes", "calendar"]
 
 # %%
 # Read from environment variables
@@ -45,6 +50,44 @@ TARGET_FILES = {
     "calendar.txt",
     "feed_info.txt"
 }
+
+# %%
+def register_silver_partitions(silver_bucket: str, official_feed_version: str, database_name: str = GLUE_SILVER_DATABASE_NAME) -> None:
+    """Registers the new feed_version partition across partitioned Silver Glue tables."""
+    for table_name in PARTITIONED_SILVER_TABLES:
+        table = glue_client.get_table(DatabaseName=database_name, Name=table_name)["Table"]
+        sd = table["StorageDescriptor"]
+
+        partition_input = {
+            "Values": [official_feed_version],
+            "StorageDescriptor": {
+                "Columns": sd["Columns"],
+                "Location": f"s3://{silver_bucket}/{table_name}/feed_version={official_feed_version}/",
+                "InputFormat": sd["InputFormat"],
+                "OutputFormat": sd["OutputFormat"],
+                "SerdeInfo": sd["SerdeInfo"],
+                "Compressed": sd.get("Compressed", False),
+                "Parameters": sd.get("Parameters", {}),
+            },
+        }
+
+        try:
+            resp = glue_client.batch_create_partition(
+                DatabaseName=database_name,
+                TableName=table_name,
+                PartitionInputList=[partition_input],
+            )
+            for err in resp.get("Errors", []):
+                err_code = err.get("ErrorDetail", {}).get("ErrorCode", "")
+                if err_code != "AlreadyExistsException":
+                    raise RuntimeError(
+                        f"Glue partition error for {table_name} ({official_feed_version}): {err}"
+                    )
+            print(f"Registered partition feed_version={official_feed_version} on {database_name}.{table_name}")
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "AlreadyExistsException":
+                raise
+
 
 # %%
 def clean_gtfs_dataframe(filename: str, df: pd.DataFrame) -> pd.DataFrame:
@@ -211,6 +254,9 @@ def process_bronze_feed_event(event):
 
         # Update the centralized registry table
         update_feed_registry(SILVER_BUCKET_NAME, official_feed_version, feed_start_date, feed_end_date)
+
+        # Register the new feed_version partition in Glue for Athena querying
+        register_silver_partitions(SILVER_BUCKET_NAME, official_feed_version)
 
         return {
             "statusCode": 200,

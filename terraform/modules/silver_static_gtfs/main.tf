@@ -95,3 +95,26 @@ resource "aws_lambda_permission" "allow_s3_bronze_trigger" {
   principal     = "s3.amazonaws.com"
   source_arn    = var.bronze_bucket_arn
 }
+
+resource "aws_iam_role_policy" "silver_glue_partitions" {
+  name = "ttc-silver-glue-partitions-policy"
+  role = aws_iam_role.silver_lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "glue:GetTable",
+          "glue:BatchCreatePartition"
+        ]
+        Resource = [
+          "arn:aws:glue:us-east-2:*:catalog",
+          "arn:aws:glue:us-east-2:*:database/${aws_glue_catalog_database.silver_db.name}",
+          "arn:aws:glue:us-east-2:*:table/${aws_glue_catalog_database.silver_db.name}/*"
+        ]
+      }
+    ]
+  })
+}
