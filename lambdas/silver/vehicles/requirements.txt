@@ -1,0 +1,6 @@
+boto3
+botocore
+s3fs
+pandas==2.2.3
+pyarrow==17.0.0
+numpy==1.26.4

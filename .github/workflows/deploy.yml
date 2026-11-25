@@ -66,20 +66,34 @@ jobs:
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
         run: |
           cd terraform
-          terraform apply -auto-approve -target=module.silver_static_gtfs.aws_ecr_repository.silver_static_gtfs_repo
+          terraform apply -auto-approve \
+            -target=module.silver_static_gtfs.aws_ecr_repository.silver_static_gtfs_repo \
+            -target=module.silver_vehicles_ingest.aws_ecr_repository.silver_vehicles_repo
 
       # Login to Amazon ECR
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      # Build & Push Docker Image
+      # Build & Push Silver GTFS Docker Image
       - name: Build, tag, and push Silver Static GTFS Docker image
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           REPOSITORY: ttc-silver-static-gtfs-repo
           IMAGE_TAG: ${{ github.sha }}
         working-directory: ./lambdas/silver/static_gtfs
+        run: |
+          docker build --platform linux/amd64 --provenance=false -t $REGISTRY/$REPOSITORY:$IMAGE_TAG -t $REGISTRY/$REPOSITORY:latest .
+          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+          docker push $REGISTRY/$REPOSITORY:latest
+
+      # Build & Push Silver Vehicles Docker Image
+      - name: Build, tag, and push Silver Vehicles Docker image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REPOSITORY: ttc-silver-vehicles-repo
+          IMAGE_TAG: ${{ github.sha }}
+        working-directory: ./lambdas/silver/vehicles
         run: |
           docker build --platform linux/amd64 --provenance=false -t $REGISTRY/$REPOSITORY:$IMAGE_TAG -t $REGISTRY/$REPOSITORY:latest .
           docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG

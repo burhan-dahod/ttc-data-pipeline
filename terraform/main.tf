@@ -50,3 +50,15 @@ module "silver_static_gtfs" {
   bronze_bucket_name        = module.storage.bronze_bucket_name
   image_tag                 = var.image_tag
 }
+
+module "silver_vehicles_ingest" {
+  source                    = "./modules/silver_vehicles_ingest"
+  bronze_bucket_name        = module.storage.bronze_bucket_name
+  bronze_bucket_arn         = module.storage.bronze_bucket_arn
+  silver_bucket_name        = module.storage.silver_bucket_name
+  silver_bucket_arn         = module.storage.silver_bucket_arn
+  glue_silver_database_name = var.glue_silver_database_name
+  aws_region                = var.aws_region
+  image_tag                 = var.image_tag
+  depends_on                = [module.silver_static_gtfs]
+}

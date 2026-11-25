@@ -24,3 +24,8 @@ output "static_lambda_function_name" {
   value       = module.bronze_static_gtfs_ingest.lambda_function_name
   description = "The name of the deployed static GTFS ingestion Lambda function"
 }
+
+output "silver_vehicles_lambda_function_name" {
+  value       = module.silver_vehicles_ingest.lambda_function_name
+  description = "The name of the deployed Silver vehicles Lambda function"
+}

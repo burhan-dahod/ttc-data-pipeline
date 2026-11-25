@@ -1,0 +1,964 @@
+﻿=== main.tf ===
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+
+  backend "s3" {
+    bucket         = "ttc-data-bronze-951928130946-us-east-2-an"
+    key            = "terraform/state/bronze_pipeline.tfstate"
+    region         = "us-east-2"
+  }
+}
+
+provider "aws" {
+  region = "us-east-2"
+}
+
+# Call Storage Module
+module "storage" {
+  source             = "./modules/storage"
+  bronze_bucket_name = var.bronze_bucket_name
+  silver_bucket_name = var.silver_bucket_name
+  silver_lambda_arn  = module.silver_static_gtfs.silver_lambda_arn
+}
+
+# Call bronze vehicles Ingestion Module
+module "bronze_vehicles_ingest" {
+  source             = "./modules/bronze_vehicles_ingest"
+  bronze_bucket_name = module.storage.bronze_bucket_name
+  lambda_role_arn    = var.lambda_role_arn
+}
+
+# Call bronze vehicles Ingestion Module
+module "bronze_static_gtfs_ingest" {
+  source             = "./modules/bronze_static_gtfs_ingest"
+  bronze_bucket_name = module.storage.bronze_bucket_name
+  lambda_role_arn    = var.lambda_role_arn
+}
+
+# Call silver_static_gtfs Module
+module "silver_static_gtfs" {
+  source                    = "./modules/silver_static_gtfs"
+  glue_silver_database_name = var.glue_silver_database_name
+  bronze_bucket_arn         = module.storage.bronze_bucket_arn
+  silver_bucket_arn         = module.storage.silver_bucket_arn
+  silver_bucket_name        = module.storage.silver_bucket_name
+  bronze_bucket_name        = module.storage.bronze_bucket_name
+  image_tag                 = var.image_tag
+}
+
+module "silver_vehicles_ingest" {
+  source                    = "./modules/silver_vehicles_ingest"
+  bronze_bucket_name        = module.storage.bronze_bucket_name
+  bronze_bucket_arn         = module.storage.bronze_bucket_arn
+  silver_bucket_name        = module.storage.silver_bucket_name
+  silver_bucket_arn         = module.storage.silver_bucket_arn
+  glue_silver_database_name = var.glue_silver_database_name
+  aws_region                = var.aws_region
+  image_tag                 = var.image_tag
+  depends_on                = [module.silver_static_gtfs]
+}
+
+=== modules\bronze_static_gtfs_ingest\main.tf ===
+# Provision Lambda Function
+resource "aws_lambda_function" "static_ingest" {
+  filename      = "${path.module}/../../../deployment_package_static_gtfs.zip" 
+  function_name = "ttc-bronze-static-gtfs-ingest-lambda"
+  role          = var.lambda_role_arn
+  handler       = "lambda_function.lambda_handler"
+  runtime       = "python3.11"
+  timeout       = 60
+  memory_size   = 1024
+
+  environment {
+    variables = {
+      BRONZE_BUCKET_NAME = var.bronze_bucket_name
+    }
+  }
+
+  source_code_hash = filebase64sha256("${path.module}/../../../deployment_package_static_gtfs.zip")
+}
+
+# EventBridge Rule: Triggers daily at 6:00 AM UTC
+# Format: cron(Minutes Hours Day-of-month Month Day-of-week Year)
+resource "aws_cloudwatch_event_rule" "static_schedule" {
+  name                = "ttc-bronze-static-gtfs-schedule"
+  description         = "Trigger TTC static GTFS ingestion Lambda daily at 6am UTC"
+  schedule_expression = "cron(0 6 * * ? *)"
+}
+
+# Point the EventBridge rule to the Lambda function as a target
+resource "aws_cloudwatch_event_target" "invoke_static_lambda_target" {
+  rule      = aws_cloudwatch_event_rule.static_schedule.name
+  target_id = "static_ingest_lambda"
+  arn       = aws_lambda_function.static_ingest.arn
+}
+
+# Grant EventBridge permission to invoke the static Lambda function
+resource "aws_lambda_permission" "allow_eventbridge_to_call_static_lambda" {
+  statement_id  = "AllowExecutionFromEventBridgeStatic"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.static_ingest.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.static_schedule.arn
+}
+
+=== modules\bronze_static_gtfs_ingest\outputs.tf ===
+output "lambda_function_name" {
+  value       = aws_lambda_function.static_ingest.function_name
+  description = "The name of the deployed static GTFS ingestion Lambda function"
+}
+
+output "lambda_function_arn" {
+  value       = aws_lambda_function.static_ingest.arn
+  description = "The ARN of the deployed static GTFS ingestion Lambda function"
+}
+
+=== modules\bronze_static_gtfs_ingest\variables.tf ===
+variable "bronze_bucket_name" {
+  type        = string
+  description = "The name of the S3 bronze bucket passed to the Lambda environment variables"
+}
+
+variable "lambda_role_arn" {
+  type        = string
+  description = "The ARN of the IAM execution role for the static ingestion Lambda function"
+}
+
+=== modules\bronze_vehicles_ingest\main.tf ===
+# Provision Lambda Function
+resource "aws_lambda_function" "bronze_ingest" {
+  filename      = "${path.module}/../../../deployment_package_bronze_vehicles.zip" 
+  function_name = "ttc-bronze-vehicles-ingest-lambda"
+  role          = var.lambda_role_arn
+  handler       = "lambda_function.lambda_handler"
+  runtime       = "python3.11"
+  timeout       = 30
+
+  environment {
+    variables = {
+      BRONZE_BUCKET_NAME = var.bronze_bucket_name
+    }
+  }
+
+  # Tracks code changes via file hash so Lambda updates when code changes
+  source_code_hash = filebase64sha256("${path.module}/../../../deployment_package_bronze_vehicles.zip")
+}
+
+# Create an EventBridge rule that triggers every minute
+resource "aws_cloudwatch_event_rule" "bronze_schedule" {
+  name                = "ttc-bronze-vehicles-ingest-schedule"
+  description         = "Trigger TTC bronze ingestion Lambda periodically"
+  schedule_expression = "rate(1 minute)"
+}
+
+# Point the rule to Lambda function as a target
+resource "aws_cloudwatch_event_target" "invoke_lambda_target" {
+  rule      = aws_cloudwatch_event_rule.bronze_schedule.name
+  target_id = "bronze_ingest_lambda"
+  arn       = aws_lambda_function.bronze_ingest.arn
+}
+
+# Grant Amazon EventBridge permission to invoke lambda function
+resource "aws_lambda_permission" "allow_eventbridge_to_call_lambda" {
+  statement_id  = "AllowExecutionFromEventBridge"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.bronze_ingest.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.bronze_schedule.arn
+}
+
+=== modules\bronze_vehicles_ingest\outputs.tf ===
+output "lambda_function_name" {
+  value       = aws_lambda_function.bronze_ingest.function_name
+  description = "The name of the deployed bronze ingestion Lambda function"
+}
+
+output "lambda_function_arn" {
+  value       = aws_lambda_function.bronze_ingest.arn
+  description = "The ARN of the deployed bronze ingestion Lambda function"
+}
+
+=== modules\bronze_vehicles_ingest\variables.tf ===
+variable "bronze_bucket_name" {
+  type        = string
+  description = "The name of the S3 bronze bucket passed to the Lambda environment variables"
+}
+
+variable "lambda_role_arn" {
+  type        = string
+  description = "The ARN of the IAM execution role for the bronze ingestion Lambda function"
+}
+
+=== modules\silver_static_gtfs\catalog.tf ===
+locals {
+  silver_tables = {
+    stops = {
+      description = "Cleaned GTFS stops partitioned by feed_version"
+      s3_prefix   = "stops"
+      partition_keys = [
+        {
+          name = "feed_version"
+          type = "string"
+        }
+      ]
+      columns = [
+        { name = "stop_id", type = "string" },
+        { name = "stop_code", type = "string" },
+        { name = "stop_name", type = "string" },
+        { name = "stop_desc", type = "string" },
+        { name = "stop_lat", type = "double" },
+        { name = "stop_lon", type = "double" },
+        { name = "zone_id", type = "string" },
+        { name = "stop_url", type = "string" },
+        { name = "location_type", type = "bigint" },
+        { name = "parent_station", type = "string" },
+        { name = "stop_timezone", type = "string" },
+        { name = "wheelchair_boarding", type = "bigint" }
+      ]
+    }
+
+    stop_times = {
+      description = "Cleaned GTFS stop_times partitioned by feed_version"
+      s3_prefix   = "stop_times"
+      partition_keys = [
+        {
+          name = "feed_version"
+          type = "string"
+        }
+      ]
+      columns = [
+        { name = "trip_id", type = "string" },
+        { name = "arrival_time", type = "string" },
+        { name = "departure_time", type = "string" },
+        { name = "stop_id", type = "string" },
+        { name = "stop_sequence", type = "bigint" },
+        { name = "stop_headsign", type = "string" },
+        { name = "pickup_type", type = "bigint" },
+        { name = "drop_off_type", type = "bigint" },
+        { name = "shape_dist_traveled", type = "double" },
+        { name = "timepoint", type = "bigint" }
+      ]
+    }
+
+    trips = {
+      description = "Cleaned GTFS trips partitioned by feed_version"
+      s3_prefix   = "trips"
+      partition_keys = [
+        {
+          name = "feed_version"
+          type = "string"
+        }
+      ]
+      columns = [
+        { name = "trip_id", type = "string" },
+        { name = "route_id", type = "string" },
+        { name = "service_id", type = "string" },
+        { name = "trip_headsign", type = "string" },
+        { name = "trip_short_name", type = "string" },
+        { name = "direction_id", type = "bigint" },
+        { name = "block_id", type = "string" },
+        { name = "shape_id", type = "string" },
+        { name = "wheelchair_accessible", type = "bigint" },
+        { name = "bikes_allowed", type = "bigint" }
+      ]
+    }
+
+    routes = {
+      description = "Cleaned GTFS routes partitioned by feed_version"
+      s3_prefix   = "routes"
+      partition_keys = [
+        {
+          name = "feed_version"
+          type = "string"
+        }
+      ]
+      columns = [
+        { name = "route_id", type = "string" },
+        { name = "agency_id", type = "string" },
+        { name = "route_short_name", type = "string" },
+        { name = "route_long_name", type = "string" },
+        { name = "route_desc", type = "string" },
+        { name = "route_type", type = "bigint" },
+        { name = "route_url", type = "string" },
+        { name = "route_color", type = "string" },
+        { name = "route_text_color", type = "string" }
+      ]
+    }
+
+    calendar = {
+      description = "Cleaned GTFS calendar service schedules partitioned by feed_version"
+      s3_prefix   = "calendar"
+      partition_keys = [
+        {
+          name = "feed_version"
+          type = "string"
+        }
+      ]
+      columns = [
+        { name = "service_id", type = "string" },
+        { name = "monday", type = "bigint" },
+        { name = "tuesday", type = "bigint" },
+        { name = "wednesday", type = "bigint" },
+        { name = "thursday", type = "bigint" },
+        { name = "friday", type = "bigint" },
+        { name = "saturday", type = "bigint" },
+        { name = "sunday", type = "bigint" },
+        { name = "start_date", type = "timestamp" },
+        { name = "end_date", type = "timestamp" }
+      ]
+    }
+
+    dim_feed_versions = {
+      description    = "Consolidated lookup registry of processed GTFS feed versions and effective dates"
+      s3_prefix      = "dim_feed_versions"
+      partition_keys = []
+      columns = [
+        { name = "feed_version", type = "string" },
+        { name = "feed_start_date", type = "timestamp" },
+        { name = "feed_end_date", type = "timestamp" },
+        { name = "processed_timestamp", type = "timestamp" }
+      ]
+    }
+  }
+}
+
+resource "aws_glue_catalog_table" "silver_tables" {
+  for_each = local.silver_tables
+
+  name          = each.key
+  database_name = aws_glue_catalog_database.silver_db.name
+  table_type    = "EXTERNAL_TABLE"
+  description   = each.value.description
+
+  parameters = {
+    classification              = "parquet"
+    "parquet.compression"       = "SNAPPY"
+    "EXTERNAL"                  = "TRUE"
+  }
+
+  dynamic "partition_keys" {
+    for_each = each.value.partition_keys
+    content {
+      name = partition_keys.value.name
+      type = partition_keys.value.type
+    }
+  }
+
+  storage_descriptor {
+    location      = "s3://${var.silver_bucket_name}/${each.value.s3_prefix}/"
+    input_format  = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat"
+    output_format = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat"
+
+    ser_de_info {
+      name                  = "ParquetHiveSerDe"
+      serialization_library = "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe"
+      parameters = {
+        "serialization.format" = "1"
+      }
+    }
+
+    dynamic "columns" {
+      for_each = each.value.columns
+      content {
+        name = columns.value.name
+        type = columns.value.type
+      }
+    }
+  }
+}
+
+=== modules\silver_static_gtfs\main.tf ===
+resource "aws_glue_catalog_database" "silver_db" {
+  name        = var.glue_silver_database_name
+  description = "Glue catalog database for cleaned Silver layer tables"
+}
+
+# ECR Repository for the Silver Static GTFS Docker Image
+resource "aws_ecr_repository" "silver_static_gtfs_repo" {
+  name                 = "ttc-silver-static-gtfs-repo"
+  image_tag_mutability = "MUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+# IAM Role for the Silver Lambda Execution
+resource "aws_iam_role" "silver_lambda_role" {
+  name = "ttc-silver-static-gtfs-lambda-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
+      Principal = {
+        Service = "lambda.amazonaws.com"
+      }
+    }]
+  })
+}
+
+# Attach execution policy for CloudWatch logs
+resource "aws_iam_role_policy_attachment" "lambda_basic" {
+  role       = aws_iam_role.silver_lambda_role.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+# IAM Policy for S3 Read (Bronze) and S3 Write (Silver)
+resource "aws_iam_role_policy" "silver_s3_access" {
+  name = "ttc-silver-s3-access-policy"
+  role = aws_iam_role.silver_lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ]
+        Resource = [
+          var.bronze_bucket_arn,
+          "${var.bronze_bucket_arn}/*"
+        ]
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:PutObject",
+          "s3:GetObject",
+          "s3:ListBucket"
+        ]
+        Resource = [
+          var.silver_bucket_arn,
+          "${var.silver_bucket_arn}/*"
+        ]
+      }
+    ]
+  })
+}
+
+# Containerized Lambda Function Resource
+resource "aws_lambda_function" "silver_static_gtfs" {
+  function_name = "ttc-silver-static-gtfs-lambda"
+  role          = aws_iam_role.silver_lambda_role.arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.silver_static_gtfs_repo.repository_url}:${var.image_tag}"
+  timeout       = 300
+  memory_size   = 3008
+
+  environment {
+    variables = {
+      BRONZE_BUCKET_NAME = var.bronze_bucket_name
+      SILVER_BUCKET_NAME = var.silver_bucket_name
+    }
+  }
+}
+
+# Grant S3 Permission to Invoke the Lambda Function
+resource "aws_lambda_permission" "allow_s3_bronze_trigger" {
+  statement_id  = "AllowExecutionFromS3BronzeBucket"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.silver_static_gtfs.function_name
+  principal     = "s3.amazonaws.com"
+  source_arn    = var.bronze_bucket_arn
+}
+
+resource "aws_iam_role_policy" "silver_glue_partitions" {
+  name = "ttc-silver-glue-partitions-policy"
+  role = aws_iam_role.silver_lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "glue:GetTable",
+          "glue:BatchCreatePartition"
+        ]
+        Resource = [
+          "arn:aws:glue:us-east-2:*:catalog",
+          "arn:aws:glue:us-east-2:*:database/${aws_glue_catalog_database.silver_db.name}",
+          "arn:aws:glue:us-east-2:*:table/${aws_glue_catalog_database.silver_db.name}/*"
+        ]
+      }
+    ]
+  })
+}
+
+=== modules\silver_static_gtfs\outputs.tf ===
+output "glue_silver_database_name" {
+  value       = aws_glue_catalog_database.silver_db.name
+  description = "The name of the AWS Glue Catalog database for Silver"
+}
+
+output "glue_silver_database_arn" {
+  value       = aws_glue_catalog_database.silver_db.arn
+  description = "The ARN of the AWS Glue Catalog database for Silver"
+}
+
+output "silver_lambda_arn" {
+  value       = aws_lambda_function.silver_static_gtfs.arn
+  description = "ARN of the containerized Silver static GTFS Lambda function"
+}
+
+output "silver_catalog_table_names" {
+  value       = { for k, t in aws_glue_catalog_table.silver_tables : k => t.name }
+  description = "Map of Glue catalog table names created in the Silver database"
+}
+
+=== modules\silver_static_gtfs\variables.tf ===
+variable "glue_silver_database_name" {
+  type        = string
+  description = "The name of the AWS Glue database for silver tables"
+  default     = "ttc_silver_db"
+}
+
+variable "bronze_bucket_arn" {
+  type        = string
+  description = "ARN of the Bronze S3 bucket for S3 access policies"
+}
+
+variable "silver_bucket_arn" {
+  type        = string
+  description = "ARN of the Silver S3 bucket for S3 access policies"
+}
+
+variable "silver_bucket_name" {
+  type        = string
+  description = "Name of the Silver S3 bucket for Lambda environment variables"
+}
+
+variable "bronze_bucket_name" { type = string }
+
+variable "image_tag" {
+  type        = string
+  description = "Docker image tag for the Silver Lambda container"
+  default     = "latest"
+}
+
+=== modules\silver_vehicles_ingest\catalog.tf ===
+locals {
+  silver_vehicle_tables = {
+    vehicles = {
+      description = "Cleaned and deduplicated TTC vehicle telemetry partitioned by silver_date and silver_hour (America/Toronto)"
+      s3_prefix   = "vehicles"
+      partition_keys = [
+        {
+          name = "silver_date"
+          type = "string"
+        },
+        {
+          name = "silver_hour"
+          type = "string"
+        }
+      ]
+      columns = [
+        { name = "entity_id", type = "string" },
+        { name = "vehicle_id", type = "string" },
+        { name = "trip_id", type = "string" },
+        { name = "route_id", type = "string" },
+        { name = "trip_start_time", type = "string" },
+        { name = "trip_start_date", type = "string" },
+        { name = "schedule_relationship", type = "string" },
+        { name = "latitude", type = "double" },
+        { name = "longitude", type = "double" },
+        { name = "bearing", type = "double" },
+        { name = "speed", type = "double" },
+        { name = "odometer", type = "double" },
+        { name = "current_stop_sequence", type = "int" },
+        { name = "current_status", type = "string" },
+        { name = "stop_id", type = "string" },
+        { name = "occupancy_status", type = "string" },
+        { name = "timestamp", type = "timestamp" }
+      ]
+    }
+  }
+}
+
+resource "aws_glue_catalog_table" "silver_vehicle_tables" {
+  for_each = local.silver_vehicle_tables
+
+  name          = each.key
+  database_name = var.glue_silver_database_name
+  table_type    = "EXTERNAL_TABLE"
+  description   = each.value.description
+
+  parameters = {
+    classification        = "parquet"
+    "parquet.compression" = "SNAPPY"
+    "EXTERNAL"            = "TRUE"
+  }
+
+  dynamic "partition_keys" {
+    for_each = each.value.partition_keys
+    content {
+      name = partition_keys.value.name
+      type = partition_keys.value.type
+    }
+  }
+
+  storage_descriptor {
+    location      = "s3://${var.silver_bucket_name}/${each.value.s3_prefix}/"
+    input_format  = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat"
+    output_format = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat"
+
+    ser_de_info {
+      name                  = "ParquetHiveSerDe"
+      serialization_library = "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe"
+      parameters = {
+        "serialization.format" = "1"
+      }
+    }
+
+    dynamic "columns" {
+      for_each = each.value.columns
+      content {
+        name = columns.value.name
+        type = columns.value.type
+      }
+    }
+  }
+}
+
+=== modules\silver_vehicles_ingest\main.tf ===
+# ECR Repository for the Silver Vehicles Docker Image
+resource "aws_ecr_repository" "silver_vehicles_repo" {
+  name                 = "ttc-silver-vehicles-repo"
+  image_tag_mutability = "MUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+# IAM Execution Role for Silver Vehicles Lambda
+resource "aws_iam_role" "silver_vehicles_lambda_role" {
+  name = "ttc-silver-vehicles-lambda-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
+      Principal = {
+        Service = "lambda.amazonaws.com"
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "silver_vehicles_lambda_basic" {
+  role       = aws_iam_role.silver_vehicles_lambda_role.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+# S3 Read access to Bronze and Read/Write access to Silver
+resource "aws_iam_role_policy" "silver_vehicles_s3_access" {
+  name = "ttc-silver-vehicles-s3-access"
+  role = aws_iam_role.silver_vehicles_lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ]
+        Resource = [
+          var.bronze_bucket_arn,
+          "${var.bronze_bucket_arn}/*"
+        ]
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:PutObject",
+          "s3:GetObject",
+          "s3:DeleteObject",
+          "s3:ListBucket"
+        ]
+        Resource = [
+          var.silver_bucket_arn,
+          "${var.silver_bucket_arn}/*"
+        ]
+      }
+    ]
+  })
+}
+
+# Glue Read access to resolve Silver static GTFS table locations
+resource "aws_iam_role_policy" "silver_vehicles_glue_read" {
+  name = "ttc-silver-vehicles-glue-read"
+  role = aws_iam_role.silver_vehicles_lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "glue:GetTable",
+          "glue:GetPartitions",
+          "glue:BatchCreatePartition",
+          "glue:UpdatePartition"
+        ]
+        Resource = [
+          "arn:aws:glue:${var.aws_region}:*:catalog",
+          "arn:aws:glue:${var.aws_region}:*:database/${var.glue_silver_database_name}",
+          "arn:aws:glue:${var.aws_region}:*:table/${var.glue_silver_database_name}/*"
+        ]
+      }
+    ]
+  })
+}
+
+# Containerized Silver Vehicles Lambda Function
+resource "aws_lambda_function" "silver_vehicles" {
+  function_name = "ttc-silver-vehicles-lambda"
+  role          = aws_iam_role.silver_vehicles_lambda_role.arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.silver_vehicles_repo.repository_url}:${var.image_tag}"
+  timeout       = 300
+  memory_size   = 3008
+
+  environment {
+    variables = {
+      BRONZE_BUCKET_NAME = var.bronze_bucket_name
+      SILVER_BUCKET_NAME = var.silver_bucket_name
+      GLUE_SILVER_DB     = var.glue_silver_database_name
+      AWS_REGION_NAME    = var.aws_region
+    }
+  }
+}
+
+# EventBridge Rule: Runs once an hour at minute :05 (UTC)
+resource "aws_cloudwatch_event_rule" "silver_vehicles_schedule" {
+  name                = "ttc-silver-vehicles-hourly-schedule"
+  description         = "Trigger TTC Silver vehicles transform once an hour at :05"
+  schedule_expression = var.schedule_expression
+}
+
+resource "aws_cloudwatch_event_target" "invoke_silver_vehicles_lambda" {
+  rule      = aws_cloudwatch_event_rule.silver_vehicles_schedule.name
+  target_id = "silver_vehicles_lambda"
+  arn       = aws_lambda_function.silver_vehicles.arn
+}
+
+resource "aws_lambda_permission" "allow_eventbridge_to_call_silver_vehicles" {
+  statement_id  = "AllowExecutionFromEventBridgeSilverVehicles"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.silver_vehicles.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.silver_vehicles_schedule.arn
+}
+
+=== modules\silver_vehicles_ingest\outputs.tf ===
+output "lambda_function_name" {
+  value       = aws_lambda_function.silver_vehicles.function_name
+  description = "Name of the deployed Silver vehicles Lambda function"
+}
+
+output "lambda_function_arn" {
+  value       = aws_lambda_function.silver_vehicles.arn
+  description = "ARN of the deployed Silver vehicles Lambda function"
+}
+
+output "ecr_repository_url" {
+  value       = aws_ecr_repository.silver_vehicles_repo.repository_url
+  description = "ECR repository URL for the Silver vehicles Docker image"
+}
+
+=== modules\silver_vehicles_ingest\variables.tf ===
+variable "bronze_bucket_name" {
+  type        = string
+  description = "Name of the Bronze S3 bucket containing raw vehicle snapshots"
+}
+
+variable "bronze_bucket_arn" {
+  type        = string
+  description = "ARN of the Bronze S3 bucket for read permissions"
+}
+
+variable "silver_bucket_name" {
+  type        = string
+  description = "Name of the Silver S3 bucket for resolved Parquet output"
+}
+
+variable "silver_bucket_arn" {
+  type        = string
+  description = "ARN of the Silver S3 bucket for read/write permissions"
+}
+
+variable "glue_silver_database_name" {
+  type        = string
+  description = "Name of the AWS Glue database for Silver metadata lookups"
+  default     = "ttc_silver_db"
+}
+
+variable "aws_region" {
+  type        = string
+  description = "AWS region for ECR, Glue, and S3 clients"
+  default     = "us-east-2"
+}
+
+variable "image_tag" {
+  type        = string
+  description = "Docker image tag for the Silver vehicles Lambda container"
+  default     = "latest"
+}
+
+variable "schedule_expression" {
+  type        = string
+  description = "EventBridge schedule expression for hourly Silver vehicle processing"
+  default     = "cron(5 * * * ? *)"
+}
+
+=== modules\storage\main.tf ===
+# Bronze S3 Bucket
+resource "aws_s3_bucket" "bronze_bucket" {
+  bucket = var.bronze_bucket_name
+}
+
+resource "aws_s3_bucket_public_access_block" "bronze_block" {
+  bucket = aws_s3_bucket.bronze_bucket.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# Silver Layer S3 Bucket for Cleaned Parquet/Delta Files
+resource "aws_s3_bucket" "silver_bucket" {
+  bucket = var.silver_bucket_name
+
+  tags = {
+    Environment = "Production"
+    Layer       = "Silver"
+    Project     = "TTC-Data-Pipeline"
+  }
+}
+
+# Enable S3 Versioning for ACID transaction safety
+resource "aws_s3_bucket_versioning" "silver_versioning" {
+  bucket = aws_s3_bucket.silver_bucket.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "silver_block" {
+  bucket = aws_s3_bucket.silver_bucket.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# Configure S3 event trigger to invoke the Silver Lambda on new static GTFS uploads
+resource "aws_s3_bucket_notification" "bronze_bucket_notification" {
+  bucket = aws_s3_bucket.bronze_bucket.id
+
+  lambda_function {
+    lambda_function_arn = var.silver_lambda_arn
+    events              = ["s3:ObjectCreated:*"]
+    filter_prefix       = "static-gtfs/"
+  }
+}
+
+=== modules\storage\outputs.tf ===
+output "bronze_bucket_name" { value = aws_s3_bucket.bronze_bucket.id }
+output "silver_bucket_name" { value = aws_s3_bucket.silver_bucket.id }
+output "bronze_bucket_arn" { value = aws_s3_bucket.bronze_bucket.arn }
+output "silver_bucket_arn" { value = aws_s3_bucket.silver_bucket.arn }
+
+output "bronze_notification_id" {
+  value       = aws_s3_bucket_notification.bronze_bucket_notification.id
+  description = "ID of the S3 bucket notification wiring Bronze to the Silver Lambda"
+}
+
+=== modules\storage\variables.tf ===
+variable "bronze_bucket_name" { type = string }
+variable "silver_bucket_name" { type = string }
+variable "silver_lambda_arn"  { type = string }
+
+=== outputs.tf ===
+# terraform/outputs.tf
+
+output "bronze_bucket_id" {
+  value       = module.storage.bronze_bucket_name
+  description = "The name of the S3 Bronze bucket"
+}
+
+output "silver_bucket_id" {
+  value       = module.storage.silver_bucket_name
+  description = "The name of the S3 Silver bucket"
+}
+
+output "glue_silver_database_name" {
+  value       = module.silver_static_gtfs.glue_silver_database_name
+  description = "The name of the AWS Glue Catalog database for Silver"
+}
+
+output "vehicles_lambda_function_name" {
+  value       = module.bronze_vehicles_ingest.lambda_function_name
+  description = "The name of the deployed vehicles ingestion Lambda function"
+}
+
+output "static_lambda_function_name" {
+  value       = module.bronze_static_gtfs_ingest.lambda_function_name
+  description = "The name of the deployed static GTFS ingestion Lambda function"
+}
+
+output "silver_vehicles_lambda_function_name" {
+  value       = module.silver_vehicles_ingest.lambda_function_name
+  description = "The name of the deployed Silver vehicles Lambda function"
+}
+
+=== variables.tf ===
+variable "aws_region" {
+  type        = string
+  description = "AWS region"
+  default     = "us-east-2"
+}
+
+variable "bronze_bucket_name" {
+  type        = string
+  description = "The S3 bucket name for raw ttc data"
+}
+
+variable "silver_bucket_name" {
+  type        = string
+  description = "The S3 bucket name for silver layer data"
+}
+
+variable "glue_silver_database_name" {
+  type        = string
+  description = "The name of the AWS Glue database for silver tables"
+  default     = "ttc_silver_db"
+}
+
+variable "lambda_role_arn" {
+  type        = string
+  description = "The ARN of the IAM execution role created for the Lambda function"
+}
+
+variable "image_tag" {
+  type        = string
+  description = "Docker image tag passed from GitHub Actions CI/CD"
+  default     = "latest"
+}
+
