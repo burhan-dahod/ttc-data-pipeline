@@ -30,3 +30,8 @@ variable "image_tag" {
   description = "Docker image tag passed from GitHub Actions CI/CD"
   default     = "latest"
 }
+
+variable "gold_bucket_name" {
+  type        = string
+  description = "The S3 bucket name for gold layer data"
+}

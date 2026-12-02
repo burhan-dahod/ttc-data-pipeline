@@ -10,6 +10,11 @@ output "silver_bucket_id" {
   description = "The name of the S3 Silver bucket"
 }
 
+output "gold_bucket_id" {
+  value       = module.storage.gold_bucket_name
+  description = "The name of the S3 Gold bucket"
+}
+
 output "glue_silver_database_name" {
   value       = module.silver_static_gtfs.glue_silver_database_name
   description = "The name of the AWS Glue Catalog database for Silver"

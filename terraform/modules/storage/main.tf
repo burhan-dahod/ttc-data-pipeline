@@ -50,3 +50,48 @@ resource "aws_s3_bucket_notification" "bronze_bucket_notification" {
     filter_prefix       = "static-gtfs/"
   }
 }
+
+# Gold Layer S3 Bucket for Dimensional Star Schema Parquet Tables
+resource "aws_s3_bucket" "gold_bucket" {
+  bucket = var.gold_bucket_name
+
+  tags = {
+    Environment = "Production"
+    Layer       = "Gold"
+    Project     = "TTC-Data-Pipeline"
+  }
+}
+
+resource "aws_s3_bucket_versioning" "gold_versioning" {
+  bucket = aws_s3_bucket.gold_bucket.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "gold_block" {
+  bucket = aws_s3_bucket.gold_bucket.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# Auto-delete temporary dbt/Athena query staging files after 7 days
+resource "aws_s3_bucket_lifecycle_configuration" "gold_staging_cleanup" {
+  bucket = aws_s3_bucket.gold_bucket.id
+
+  rule {
+    id     = "expire-athena-dbt-staging"
+    status = "Enabled"
+
+    filter {
+      prefix = "athena-staging/"
+    }
+
+    expiration {
+      days = 7
+    }
+  }
+}

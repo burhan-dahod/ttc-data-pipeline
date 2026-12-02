@@ -23,6 +23,7 @@ module "storage" {
   source             = "./modules/storage"
   bronze_bucket_name = var.bronze_bucket_name
   silver_bucket_name = var.silver_bucket_name
+  gold_bucket_name   = var.gold_bucket_name
   silver_lambda_arn  = module.silver_static_gtfs.silver_lambda_arn
 }
 

@@ -10,6 +10,8 @@ scope.txt
 .vscode/
 ttc_local.duckdb
 SurfaceGTFS.zip
+all_terraform.txt
 
 # Ignore all .ipynb files inside the lambdas directory
 lambdas/**/*.ipynb
+backfill_silver_vehicles.py

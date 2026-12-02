@@ -1,0 +1,13 @@
+ttc_gold:
+  target: prod
+  outputs:
+    prod:
+      type: athena
+      s3_staging_dir: s3://<YOUR_ATHENA_RESULTS_BUCKET>/dbt-staging/
+      s3_data_dir: s3://<YOUR_GOLD_BUCKET>/
+      s3_data_naming: schema_table
+      region_name: us-east-2
+      database: awsdatacatalog
+      schema: ttc_gold_db
+      threads: 1
+      num_retries: 3
