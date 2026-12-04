@@ -30,20 +30,3 @@ variable "aws_region" {
   description = "AWS region for ECR, Athena, Glue, and S3"
   default     = "us-east-2"
 }
-
-variable "github_repo_url" {
-  type        = string
-  description = "HTTPS URL of the GitHub repository"
-}
-
-variable "github_branch" {
-  type        = string
-  description = "Git branch CodeBuild pulls dbt_project from"
-  default     = "main"
-}
-
-variable "buildspec_path" {
-  type        = string
-  description = "Path to buildspec.yml relative to repository root"
-  default     = "dbt_project/buildspec.yml"
-}

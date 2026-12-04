@@ -44,8 +44,3 @@ output "gold_codebuild_project_arn" {
   value       = module.gold_dbt.codebuild_project_arn
   description = "The ARN of the deployed Gold dbt CodeBuild project"
 }
-
-output "gold_github_connection_arn" {
-  value       = module.gold_dbt.github_connection_arn
-  description = "ARN of the GitHub CodeConnection (complete handshake in AWS Console if Pending)"
-}

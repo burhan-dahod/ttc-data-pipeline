@@ -1,9 +1,3 @@
-# AWS CodeConnections link to GitHub (requires 1-click approval in AWS Console after initial apply)
-resource "aws_codestarconnections_connection" "github" {
-  name          = "ttc-pipeline-github"
-  provider_type = "GitHub"
-}
-
 # IAM Service Role for Gold dbt CodeBuild Project
 resource "aws_iam_role" "gold_dbt_codebuild_role" {
   name = "ttc-gold-dbt-codebuild-role"
@@ -20,7 +14,7 @@ resource "aws_iam_role" "gold_dbt_codebuild_role" {
   })
 }
 
-# CloudWatch Logs & CodeConnections permissions for CodeBuild
+# CloudWatch Logs permissions for CodeBuild
 resource "aws_iam_role_policy" "gold_dbt_codebuild_base" {
   name = "ttc-gold-dbt-codebuild-base"
   role = aws_iam_role.gold_dbt_codebuild_role.id
@@ -36,20 +30,12 @@ resource "aws_iam_role_policy" "gold_dbt_codebuild_base" {
           "logs:PutLogEvents"
         ]
         Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "codestar-connections:UseConnection",
-          "codeconnections:UseConnection"
-        ]
-        Resource = aws_codestarconnections_connection.github.arn
       }
     ]
   })
 }
 
-# S3 Read access to Silver and Read/Write access to Gold (Iceberg warehouse + Athena staging)
+# S3 Read access to Silver and Read/Write access to Gold (Iceberg warehouse, Athena staging, and dbt source zip)
 resource "aws_iam_role_policy" "gold_dbt_s3_access" {
   name = "ttc-gold-dbt-s3-access"
   role = aws_iam_role.gold_dbt_codebuild_role.id
@@ -161,7 +147,7 @@ resource "aws_iam_role_policy" "gold_dbt_glue_access" {
   })
 }
 
-# AWS CodeBuild Project to Execute dbt-athena
+# AWS CodeBuild Project to Execute dbt-athena from S3 Source Bundle
 resource "aws_codebuild_project" "gold_dbt" {
   name          = "ttc-gold-dbt-runner"
   description   = "Runs dbt-athena transformations and tests for the TTC Gold star schema"
@@ -205,16 +191,8 @@ resource "aws_codebuild_project" "gold_dbt" {
   }
 
   source {
-    type            = "GITHUB"
-    location        = var.github_repo_url
-    git_clone_depth = 1
-    buildspec       = var.buildspec_path
-
-    auth {
-      type     = "CODECONNECTIONS"
-      resource = aws_codestarconnections_connection.github.arn
-    }
+    type      = "S3"
+    location  = "${var.gold_bucket_name}/codebuild-source/dbt_project.zip"
+    buildspec = "buildspec.yml"
   }
-
-  source_version = var.github_branch
 }

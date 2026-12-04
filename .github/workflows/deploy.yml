@@ -42,6 +42,14 @@ jobs:
           zip -r ../../../deployment_package_static_gtfs.zip .
           cd ../../..
 
+      # Package and upload Gold dbt_project to S3 for CodeBuild
+      - name: Package and Upload Gold dbt Project to S3
+        run: |
+          cd dbt_project
+          zip -r ../dbt_project.zip . -x "target/*" "logs/*" "*.txt"
+          cd ..
+          aws s3 cp dbt_project.zip s3://ttc-data-gold-951928130946-us-east-2/codebuild-source/dbt_project.zip
+
       # Install Terraform CLI on the runner
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -66,7 +74,6 @@ jobs:
           TF_VAR_glue_silver_database_name: "ttc_silver_db"
           TF_VAR_glue_gold_database_name: "ttc_gold_db"
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
-          TF_VAR_github_repo_url: "${{ github.server_url }}/${{ github.repository }}.git"
         run: |
           cd terraform
           terraform apply -auto-approve \
@@ -115,7 +122,6 @@ jobs:
           TF_VAR_glue_gold_database_name: "ttc_gold_db"
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
           TF_VAR_image_tag: ${{ github.sha }}
-          TF_VAR_github_repo_url: "${{ github.server_url }}/${{ github.repository }}.git"
         run: |
           cd terraform
           terraform apply -auto-approve

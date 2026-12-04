@@ -72,6 +72,5 @@ module "gold_dbt" {
   glue_silver_database_name = var.glue_silver_database_name
   glue_gold_database_name   = var.glue_gold_database_name
   aws_region                = var.aws_region
-  github_repo_url           = var.github_repo_url
   depends_on                = [module.silver_static_gtfs, module.silver_vehicles_ingest]
 }

@@ -17,7 +17,6 @@ phases:
 
   build:
     commands:
-      - cd dbt_project
       - echo "Running dbt build in $(pwd) with target=$DBT_TARGET args='$DBT_ARGS'"
       - dbt debug --target "$DBT_TARGET"
       - dbt build --target "$DBT_TARGET" $DBT_ARGS
