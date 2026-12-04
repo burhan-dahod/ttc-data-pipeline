@@ -42,14 +42,6 @@ jobs:
           zip -r ../../../deployment_package_static_gtfs.zip .
           cd ../../..
 
-      # Package and upload Gold dbt_project to S3 for CodeBuild
-      - name: Package and Upload Gold dbt Project to S3
-        run: |
-          cd dbt_project
-          zip -r ../dbt_project.zip . -x "target/*" "logs/*" "*.txt"
-          cd ..
-          aws s3 cp dbt_project.zip s3://ttc-data-gold-951928130946-us-east-2/codebuild-source/dbt_project.zip
-
       # Install Terraform CLI on the runner
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -78,7 +70,8 @@ jobs:
           cd terraform
           terraform apply -auto-approve \
             -target=module.silver_static_gtfs.aws_ecr_repository.silver_static_gtfs_repo \
-            -target=module.silver_vehicles_ingest.aws_ecr_repository.silver_vehicles_repo
+            -target=module.silver_vehicles_ingest.aws_ecr_repository.silver_vehicles_repo \
+            -target=module.gold_dbt.aws_ecr_repository.gold_dbt_repo
 
       # Login to Amazon ECR
       - name: Login to Amazon ECR
@@ -106,6 +99,17 @@ jobs:
         working-directory: ./lambdas/silver/vehicles
         run: |
           docker build --platform linux/amd64 --provenance=false -t $REGISTRY/$REPOSITORY:$IMAGE_TAG -t $REGISTRY/$REPOSITORY:latest .
+          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+          docker push $REGISTRY/$REPOSITORY:latest
+
+      # Build & Push Gold dbt Docker Image
+      - name: Build, tag, and push Gold dbt Docker image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REPOSITORY: ttc-gold-dbt-repo
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build --platform linux/amd64 --provenance=false -f lambdas/gold/vehicle_pings/Dockerfile -t $REGISTRY/$REPOSITORY:$IMAGE_TAG -t $REGISTRY/$REPOSITORY:latest .
           docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
           docker push $REGISTRY/$REPOSITORY:latest
 

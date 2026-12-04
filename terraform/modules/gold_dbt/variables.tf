@@ -30,3 +30,21 @@ variable "aws_region" {
   description = "AWS region for ECR, Athena, Glue, and S3"
   default     = "us-east-2"
 }
+
+variable "image_tag" {
+  type        = string
+  description = "Docker image tag for the Gold dbt Lambda container"
+  default     = "latest"
+}
+
+variable "schedule_expression" {
+  type        = string
+  description = "EventBridge schedule expression for Gold dbt runs"
+  default     = "cron(15 * * * ? *)"
+}
+
+variable "enable_schedule" {
+  type        = bool
+  description = "Whether to create an EventBridge schedule rule for the Gold dbt Lambda"
+  default     = false
+}
