@@ -1,0 +1,76 @@
+﻿=== all_lambda.txt ===
+
+
+=== vehicle_pings\Dockerfile ===
+# Use the official AWS Lambda Python 3.11 runtime image
+FROM public.ecr.aws/lambda/python:3.11
+
+# Install system compiler and development tools
+RUN yum install -y gcc gcc-c++ make && yum clean all
+
+# Copy requirements file into the container
+COPY lambdas/gold/vehicle_pings/requirements.txt ${LAMBDA_TASK_ROOT}/
+
+# Install pinned dependencies specified in requirements.txt
+RUN pip install --no-cache-dir -r ${LAMBDA_TASK_ROOT}/requirements.txt
+
+# Copy the Lambda function handler and dbt project into the task root
+COPY lambdas/gold/vehicle_pings/handler.py ${LAMBDA_TASK_ROOT}/
+COPY dbt_project/ ${LAMBDA_TASK_ROOT}/dbt_project/
+
+# Set environment variables for dbt and AWS region
+ENV DBT_PROJECT_DIR=${LAMBDA_TASK_ROOT}/dbt_project
+ENV DBT_PROFILES_DIR=${LAMBDA_TASK_ROOT}/dbt_project
+ENV DBT_TARGET=prod
+ENV AWS_DEFAULT_REGION=us-east-2
+
+# Set the CMD to handler function
+CMD [ "handler.lambda_handler" ]
+
+=== vehicle_pings\handler.py ===
+import logging
+import multiprocessing.context as mp_context_module
+import os
+import threading
+from typing import Any
+
+from dbt.cli.main import dbtRunner
+
+# Prevent POSIX SemLock [Errno 13] inside Lambda's sandboxed multiprocessing context
+mp_context_module.BaseContext.Lock = lambda self: threading.Lock()
+mp_context_module.BaseContext.RLock = lambda self: threading.RLock()
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+
+def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    event = event or {}
+    command = event.get("command", "run")
+
+    args = [
+        command,
+        "--project-dir", os.environ.get("DBT_PROJECT_DIR", "/var/task/dbt_project"),
+        "--profiles-dir", os.environ.get("DBT_PROFILES_DIR", "/var/task/dbt_project"),
+        "--target", os.environ.get("DBT_TARGET", "prod"),
+        "--target-path", "/tmp/target",
+        "--log-path", "/tmp/logs",
+    ]
+
+    if event.get("select"):
+        args.extend(["--select", event["select"]])
+    if event.get("full_refresh"):
+        args.append("--full-refresh")
+
+    res = dbtRunner().invoke(args)
+    if res.exception:
+        raise res.exception
+    if not res.success:
+        raise RuntimeError(f"dbt {command} failed")
+
+    return {"status": "SUCCESS", "command": command}
+
+=== vehicle_pings\requirements.txt ===
+dbt-core>=1.8.0,<1.10.0
+dbt-athena-community>=1.8.0,<1.10.0
+

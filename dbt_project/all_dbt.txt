@@ -1,0 +1,907 @@
+﻿=== .user.yml ===
+id: c5a02f60-5a56-4393-8254-915578151196
+
+
+=== dbt_project.yml ===
+name: 'ttc_gold'
+version: '1.0.0'
+config-version: 2
+
+profile: 'ttc_gold'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  ttc_gold:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
+      +format: parquet
+      +write_compression: snappy
+
+=== models\marts\core\dim_routes.sql ===
+SELECT
+    TO_HEX(MD5(TO_UTF8(CONCAT(route_id, '|', COALESCE(feed_version, 'UNKNOWN'))))) AS route_sk,
+    route_id,
+    agency_id,
+    route_short_name,
+    route_long_name,
+    route_type,
+    transit_mode,
+    route_color,
+    route_text_color,
+    feed_version,
+    valid_from,
+    valid_to,
+    CASE WHEN valid_to IS NULL THEN TRUE ELSE FALSE END AS is_current
+FROM {{ ref('stg_silver__routes') }}
+
+=== models\marts\core\dim_stops.sql ===
+SELECT
+    TO_HEX(MD5(TO_UTF8(CONCAT(stop_id, '|', COALESCE(feed_version, 'UNKNOWN'))))) AS stop_sk,
+    stop_id,
+    stop_code,
+    stop_name,
+    stop_lat,
+    stop_lon,
+    location_type,
+    parent_station,
+    wheelchair_boarding,
+    feed_version,
+    valid_from,
+    valid_to,
+    CASE WHEN valid_to IS NULL THEN TRUE ELSE FALSE END AS is_current
+FROM {{ ref('stg_silver__stops') }}
+
+=== models\marts\core\dim_vehicles.sql ===
+{{
+  config(
+    materialized         = 'incremental',
+    table_type           = 'iceberg',
+    format               = 'parquet',
+    write_compression    = 'snappy',
+    unique_key           = 'vehicle_id',
+    incremental_strategy = 'merge'
+  )
+}}
+
+WITH recent_pings AS (
+    SELECT
+        v.vehicle_id,
+        COALESCE(r.transit_mode, 'Unknown') AS transit_mode,
+        COUNT(*)                            AS mode_pings,
+        MIN(v.ping_timestamp_toronto)       AS min_seen_at,
+        MAX(v.ping_timestamp_toronto)       AS max_seen_at
+    FROM {{ ref('stg_silver__vehicles') }} v
+    LEFT JOIN {{ ref('stg_silver__routes') }} r
+        ON v.route_id = r.route_id
+       AND v.feed_version = r.feed_version
+    {% if is_incremental() %}
+    WHERE v.ping_date >= CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '2' DAY
+      AND v.ping_timestamp_toronto > (
+          SELECT COALESCE(MAX(last_seen_at), TIMESTAMP '1970-01-01 00:00:00')
+          FROM {{ this }}
+      )
+    {% endif %}
+    GROUP BY v.vehicle_id, COALESCE(r.transit_mode, 'Unknown')
+),
+
+batch_summary AS (
+    SELECT
+        vehicle_id,
+        transit_mode                                    AS batch_primary_mode,
+        MIN(min_seen_at) OVER (PARTITION BY vehicle_id) AS batch_first_seen_at,
+        MAX(max_seen_at) OVER (PARTITION BY vehicle_id) AS batch_last_seen_at,
+        SUM(mode_pings) OVER (PARTITION BY vehicle_id)  AS batch_pings,
+        ROW_NUMBER() OVER (
+            PARTITION BY vehicle_id
+            ORDER BY CASE WHEN transit_mode IN ('Unknown', 'Other') THEN 1 ELSE 0 END ASC,
+                     mode_pings DESC
+        ) AS rn
+    FROM recent_pings
+),
+
+deduped_batch AS (
+    SELECT *
+    FROM batch_summary
+    WHERE rn = 1
+)
+
+SELECT
+    TO_HEX(MD5(TO_UTF8(b.vehicle_id)))                                                      AS vehicle_sk,
+    b.vehicle_id,
+    {% if is_incremental() %}
+    CASE
+        WHEN b.batch_primary_mode IN ('Unknown', 'Other')
+         AND existing.primary_transit_mode IS NOT NULL
+         AND existing.primary_transit_mode NOT IN ('Unknown', 'Other')
+            THEN existing.primary_transit_mode
+        ELSE b.batch_primary_mode
+    END                                                                                     AS primary_transit_mode,
+    LEAST(COALESCE(existing.first_seen_at, b.batch_first_seen_at), b.batch_first_seen_at)   AS first_seen_at,
+    GREATEST(COALESCE(existing.last_seen_at, b.batch_last_seen_at), b.batch_last_seen_at)   AS last_seen_at,
+    COALESCE(existing.total_pings_observed, 0) + b.batch_pings                              AS total_pings_observed
+    {% else %}
+    b.batch_primary_mode                                                                    AS primary_transit_mode,
+    b.batch_first_seen_at                                                                   AS first_seen_at,
+    b.batch_last_seen_at                                                                    AS last_seen_at,
+    b.batch_pings                                                                           AS total_pings_observed
+    {% endif %}
+FROM deduped_batch b
+{% if is_incremental() %}
+LEFT JOIN {{ this }} existing
+    ON b.vehicle_id = existing.vehicle_id
+{% endif %}
+
+=== models\marts\core\fct_vehicle_pings.sql ===
+{{
+  config(
+    materialized         = 'incremental',
+    table_type           = 'iceberg',
+    format               = 'parquet',
+    write_compression    = 'snappy',
+    partitioned_by       = ['ping_date'],
+    unique_key           = ['vehicle_id', 'ping_timestamp_utc'],
+    incremental_strategy = 'merge'
+  )
+}}
+
+WITH watermark AS (
+    {% if is_incremental() %}
+    SELECT COALESCE(MAX(ping_timestamp_toronto), TIMESTAMP '1970-01-01 00:00:00') AS max_ts
+    FROM {{ this }}
+    {% else %}
+    SELECT TIMESTAMP '1970-01-01 00:00:00' AS max_ts
+    {% endif %}
+),
+
+source_pings AS (
+    SELECT v.*
+    FROM {{ ref('stg_silver__vehicles') }} v
+    {% if is_incremental() %}
+    CROSS JOIN watermark w
+    -- Read 15 extra minutes purely as lookback context for LAG()
+    WHERE v.ping_date >= CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '2' DAY
+      AND v.ping_timestamp_toronto >= w.max_ts - INTERVAL '15' MINUTE
+    {% endif %}
+),
+
+kinematics AS (
+    SELECT
+        *,
+        LAG(ping_timestamp_utc) OVER (
+            PARTITION BY vehicle_id
+            ORDER BY ping_timestamp_utc ASC
+        ) AS prev_ping_timestamp_utc,
+        LAG(latitude) OVER (
+            PARTITION BY vehicle_id
+            ORDER BY ping_timestamp_utc ASC
+        ) AS prev_latitude,
+        LAG(longitude) OVER (
+            PARTITION BY vehicle_id
+            ORDER BY ping_timestamp_utc ASC
+        ) AS prev_longitude,
+        LAG(route_id) OVER (
+            PARTITION BY vehicle_id
+            ORDER BY ping_timestamp_utc ASC
+        ) AS prev_route_id
+    FROM source_pings
+),
+
+calculated_metrics AS (
+    SELECT
+        c.*,
+        -- Elapsed seconds since the vehicle's previous GPS ping
+        CASE
+            WHEN c.prev_ping_timestamp_utc IS NOT NULL
+                THEN DATE_DIFF('second', c.prev_ping_timestamp_utc, c.ping_timestamp_utc)
+            ELSE NULL
+        END AS seconds_since_prev_ping,
+
+        -- Haversine surface distance in meters between consecutive GPS coordinates
+        CASE
+            WHEN c.prev_latitude IS NOT NULL
+             AND c.prev_longitude IS NOT NULL
+             AND c.latitude IS NOT NULL
+             AND c.longitude IS NOT NULL
+                THEN 2.0 * 6371000.0 * ASIN(
+                    SQRT(
+                        LEAST(
+                            1.0,
+                            POWER(SIN(RADIANS(c.latitude - c.prev_latitude) / 2.0), 2)
+                            + COS(RADIANS(c.prev_latitude))
+                            * COS(RADIANS(c.latitude))
+                            * POWER(SIN(RADIANS(c.longitude - c.prev_longitude) / 2.0), 2)
+                        )
+                    )
+                )
+            ELSE NULL
+        END AS distance_from_prev_ping_meters
+    FROM kinematics c
+    {% if is_incremental() %}
+    CROSS JOIN watermark w
+    -- Drop the 15 min lookback rows now that LAG() is done; keep ONLY new pings from this batch
+    WHERE c.ping_timestamp_toronto > w.max_ts
+    {% endif %}
+),
+
+enriched_facts AS (
+    SELECT
+        -- Surrogate Fact Key
+        TO_HEX(MD5(TO_UTF8(CONCAT(c.vehicle_id, '|', CAST(c.ping_timestamp_utc AS VARCHAR))))) AS ping_sk,
+
+        -- Dimension Foreign Keys (SCD Type 2 point-in-time joins via feed_version)
+        TO_HEX(MD5(TO_UTF8(c.vehicle_id)))                                                    AS vehicle_sk,
+        r.route_sk,
+        s.stop_sk,
+
+        -- Natural Keys
+        c.vehicle_id,
+        c.route_id,
+        c.trip_id,
+        c.stop_id,
+        c.feed_version,
+
+        -- Spatial & Telemetry Measures
+        c.latitude,
+        c.longitude,
+        c.bearing,
+        c.odometer,
+        c.current_stop_sequence,
+        c.current_status,
+        COALESCE(c.occupancy_status, 'NO_DATA_AVAILABLE')                                     AS occupancy_level,
+        (c.current_status = 'STOPPED_AT')                                                     AS is_at_stop,
+        (c.route_id IS NULL)                                                                  AS is_deadheading,
+
+        -- Kinematics & Derived Speed (filtered for valid 1sâ€“180s intervals and <= 120 km/h)
+        c.seconds_since_prev_ping,
+        ROUND(c.distance_from_prev_ping_meters, 2)                                            AS distance_from_prev_ping_meters,
+        ROUND(c.reported_speed_mps * 3.6, 2)                                                  AS reported_speed_kmh,
+        CASE
+            WHEN c.seconds_since_prev_ping BETWEEN 1 AND 180
+             AND (c.distance_from_prev_ping_meters / c.seconds_since_prev_ping) * 3.6 <= 120.0
+                THEN ROUND((c.distance_from_prev_ping_meters / c.seconds_since_prev_ping) * 3.6, 2)
+            ELSE NULL
+        END                                                                                   AS calculated_speed_kmh,
+        CASE
+            WHEN c.seconds_since_prev_ping BETWEEN 1 AND 180
+             AND (c.distance_from_prev_ping_meters / c.seconds_since_prev_ping) * 3.6 < 2.0
+                THEN TRUE
+            ELSE FALSE
+        END                                                                                   AS is_stationary,
+
+        -- Time & Service Period Attributes (Toronto Local Time)
+        c.ping_timestamp_utc,
+        c.ping_timestamp_toronto,
+        EXTRACT(HOUR FROM c.ping_timestamp_toronto)                                           AS ping_hour_toronto,
+        DAY_OF_WEEK(c.ping_timestamp_toronto)                                                 AS day_of_week_num,
+        (DAY_OF_WEEK(c.ping_timestamp_toronto) IN (6, 7))                                     AS is_weekend,
+        CASE
+            WHEN DAY_OF_WEEK(c.ping_timestamp_toronto) IN (6, 7)
+                THEN 'Weekend'
+            WHEN EXTRACT(HOUR FROM c.ping_timestamp_toronto) BETWEEN 6 AND 8
+                THEN 'AM Peak (06:00-09:00)'
+            WHEN EXTRACT(HOUR FROM c.ping_timestamp_toronto) BETWEEN 9 AND 14
+                THEN 'Midday (09:00-15:00)'
+            WHEN EXTRACT(HOUR FROM c.ping_timestamp_toronto) BETWEEN 15 AND 18
+                THEN 'PM Peak (15:00-19:00)'
+            WHEN EXTRACT(HOUR FROM c.ping_timestamp_toronto) BETWEEN 19 AND 23
+                THEN 'Evening (19:00-00:00)'
+            ELSE 'Overnight (00:00-06:00)'
+        END                                                                                   AS service_period,
+
+        -- Iceberg Partition Column
+        c.ping_date
+    FROM calculated_metrics c
+    LEFT JOIN {{ ref('dim_routes') }} r
+        ON c.route_id = r.route_id
+       AND c.feed_version = r.feed_version
+    LEFT JOIN {{ ref('dim_stops') }} s
+        ON c.stop_id = s.stop_id
+       AND c.feed_version = s.feed_version
+)
+
+SELECT *
+FROM enriched_facts
+
+=== models\staging\sources.yml ===
+version: 2
+
+sources:
+  - name: ttc_silver
+    database: awsdatacatalog
+    schema: ttc_silver_db
+    description: "Cleaned and deduplicated TTC Silver layer tables in AWS Glue"
+    tables:
+      - name: vehicles
+        description: "Deduplicated 1-minute vehicle telemetry pings partitioned by silver_date and silver_hour"
+      - name: routes
+        description: "TTC transit routes partitioned by feed_version"
+      - name: stops
+        description: "TTC physical stops and stations partitioned by feed_version"
+      - name: stop_times
+        description: "Scheduled stop arrival and departure times per trip partitioned by feed_version"
+      - name: trips
+        description: "Scheduled transit trips partitioned by feed_version"
+      - name: calendar
+        description: "Weekly service day schedules partitioned by feed_version"
+      - name: dim_feed_versions
+        description: "Lookup table of GTFS static feed_version start and end dates"
+
+=== models\staging\stg_silver__routes.sql ===
+SELECT
+    r.route_id,
+    r.agency_id,
+    r.route_short_name,
+    r.route_long_name,
+    r.route_type,
+    CASE r.route_type
+        WHEN 0 THEN 'Streetcar'
+        WHEN 1 THEN 'Subway'
+        WHEN 2 THEN 'Rail'
+        WHEN 3 THEN 'Bus'
+        ELSE 'Other'
+    END AS transit_mode,
+    r.route_color,
+    r.route_text_color,
+    r.feed_version,
+    f.feed_start_date AS valid_from,
+    f.feed_end_date   AS valid_to
+FROM {{ source('ttc_silver', 'routes') }} r
+LEFT JOIN {{ source('ttc_silver', 'dim_feed_versions') }} f
+    ON r.feed_version = f.feed_version
+
+=== models\staging\stg_silver__stop_times.sql ===
+SELECT
+    st.trip_id,
+    st.stop_id,
+    st.stop_sequence,
+    st.arrival_time   AS scheduled_arrival_time,
+    st.departure_time AS scheduled_departure_time,
+    st.shape_dist_traveled,
+    st.timepoint,
+    st.feed_version
+FROM {{ source('ttc_silver', 'stop_times') }} st
+
+=== models\staging\stg_silver__stops.sql ===
+SELECT
+    s.stop_id,
+    s.stop_code,
+    s.stop_name,
+    s.stop_lat,
+    s.stop_lon,
+    s.location_type,
+    s.parent_station,
+    s.wheelchair_boarding,
+    s.feed_version,
+    f.feed_start_date AS valid_from,
+    f.feed_end_date   AS valid_to
+FROM {{ source('ttc_silver', 'stops') }} s
+LEFT JOIN {{ source('ttc_silver', 'dim_feed_versions') }} f
+    ON s.feed_version = f.feed_version
+
+=== models\staging\stg_silver__vehicles.sql ===
+SELECT
+    v.entity_id,
+    v.vehicle_id,
+    v.trip_id,
+    v.route_id,
+    v.trip_start_time,
+    v.trip_start_date,
+    v.schedule_relationship,
+    v.latitude,
+    v.longitude,
+    v.bearing,
+    v.speed                  AS reported_speed_mps,
+    v.odometer,
+    v.current_stop_sequence,
+    v.current_status,
+    v.stop_id,
+    v.occupancy_status,
+    v.timestamp              AS ping_timestamp_utc,
+    CAST(
+        DATE_FORMAT(
+            AT_TIMEZONE(WITH_TIMEZONE(v.timestamp, 'UTC'), 'America/Toronto'),
+            '%Y-%m-%d %H:%i:%s.%f'
+        ) AS TIMESTAMP
+    ) AS ping_timestamp_toronto,
+    CAST(v.silver_date AS DATE) AS ping_date,
+    CAST(v.silver_hour AS INTEGER) AS ping_hour,
+    f.feed_version
+FROM {{ source('ttc_silver', 'vehicles') }} v
+LEFT JOIN {{ source('ttc_silver', 'dim_feed_versions') }} f
+    ON CAST(AT_TIMEZONE(CAST(v.timestamp AS TIMESTAMP WITH TIME ZONE), 'America/Toronto') AS TIMESTAMP) >= f.feed_start_date
+   AND CAST(AT_TIMEZONE(CAST(v.timestamp AS TIMESTAMP WITH TIME ZONE), 'America/Toronto') AS TIMESTAMP) < COALESCE(f.feed_end_date, TIMESTAMP '2099-12-31 23:59:59')
+
+=== profiles.yml ===
+ttc_gold:
+  target: prod
+  outputs:
+    prod:
+      type: athena
+      s3_staging_dir: s3://ttc-data-gold-951928130946-us-east-2/athena-staging/
+      s3_data_dir: s3://ttc-data-gold-951928130946-us-east-2/warehouse/
+      s3_data_naming: schema_table
+      region_name: us-east-2
+      database: awsdatacatalog
+      schema: ttc_gold_db
+      threads: 1
+      num_retries: 3
+
+=== target\compiled\ttc_gold\models\marts\core\dim_routes.sql ===
+SELECT
+    TO_HEX(MD5(TO_UTF8(CONCAT(route_id, '|', COALESCE(feed_version, 'UNKNOWN'))))) AS route_sk,
+    route_id,
+    agency_id,
+    route_short_name,
+    route_long_name,
+    route_type,
+    transit_mode,
+    route_color,
+    route_text_color,
+    feed_version,
+    valid_from,
+    valid_to,
+    CASE WHEN valid_to IS NULL THEN TRUE ELSE FALSE END AS is_current
+FROM "awsdatacatalog"."ttc_gold_db"."stg_silver__routes"
+
+=== target\compiled\ttc_gold\models\marts\core\dim_stops.sql ===
+SELECT
+    TO_HEX(MD5(TO_UTF8(CONCAT(stop_id, '|', COALESCE(feed_version, 'UNKNOWN'))))) AS stop_sk,
+    stop_id,
+    stop_code,
+    stop_name,
+    stop_lat,
+    stop_lon,
+    location_type,
+    parent_station,
+    wheelchair_boarding,
+    feed_version,
+    valid_from,
+    valid_to,
+    CASE WHEN valid_to IS NULL THEN TRUE ELSE FALSE END AS is_current
+FROM "awsdatacatalog"."ttc_gold_db"."stg_silver__stops"
+
+=== target\compiled\ttc_gold\models\marts\core\dim_vehicles.sql ===
+
+
+WITH recent_pings AS (
+    SELECT
+        v.vehicle_id,
+        COALESCE(r.transit_mode, 'Unknown') AS transit_mode,
+        COUNT(*)                            AS mode_pings,
+        MIN(v.ping_timestamp_toronto)       AS min_seen_at,
+        MAX(v.ping_timestamp_toronto)       AS max_seen_at
+    FROM "awsdatacatalog"."ttc_gold_db"."stg_silver__vehicles" v
+    LEFT JOIN "awsdatacatalog"."ttc_gold_db"."stg_silver__routes" r
+        ON v.route_id = r.route_id
+       AND v.feed_version = r.feed_version
+    
+    WHERE v.ping_date >= CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '2' DAY
+      AND v.ping_timestamp_toronto > (
+          SELECT COALESCE(MAX(last_seen_at), TIMESTAMP '1970-01-01 00:00:00')
+          FROM "awsdatacatalog"."ttc_gold_db"."dim_vehicles"
+      )
+    
+    GROUP BY v.vehicle_id, COALESCE(r.transit_mode, 'Unknown')
+),
+
+batch_summary AS (
+    SELECT
+        vehicle_id,
+        transit_mode                                    AS batch_primary_mode,
+        MIN(min_seen_at) OVER (PARTITION BY vehicle_id) AS batch_first_seen_at,
+        MAX(max_seen_at) OVER (PARTITION BY vehicle_id) AS batch_last_seen_at,
+        SUM(mode_pings) OVER (PARTITION BY vehicle_id)  AS batch_pings,
+        ROW_NUMBER() OVER (
+            PARTITION BY vehicle_id
+            ORDER BY CASE WHEN transit_mode IN ('Unknown', 'Other') THEN 1 ELSE 0 END ASC,
+                     mode_pings DESC
+        ) AS rn
+    FROM recent_pings
+),
+
+deduped_batch AS (
+    SELECT *
+    FROM batch_summary
+    WHERE rn = 1
+)
+
+SELECT
+    TO_HEX(MD5(TO_UTF8(b.vehicle_id)))                                                      AS vehicle_sk,
+    b.vehicle_id,
+    
+    CASE
+        WHEN b.batch_primary_mode IN ('Unknown', 'Other')
+         AND existing.primary_transit_mode IS NOT NULL
+         AND existing.primary_transit_mode NOT IN ('Unknown', 'Other')
+            THEN existing.primary_transit_mode
+        ELSE b.batch_primary_mode
+    END                                                                                     AS primary_transit_mode,
+    LEAST(COALESCE(existing.first_seen_at, b.batch_first_seen_at), b.batch_first_seen_at)   AS first_seen_at,
+    GREATEST(COALESCE(existing.last_seen_at, b.batch_last_seen_at), b.batch_last_seen_at)   AS last_seen_at,
+    COALESCE(existing.total_pings_observed, 0) + b.batch_pings                              AS total_pings_observed
+    
+FROM deduped_batch b
+
+LEFT JOIN "awsdatacatalog"."ttc_gold_db"."dim_vehicles" existing
+    ON b.vehicle_id = existing.vehicle_id
+
+
+=== target\compiled\ttc_gold\models\marts\core\fct_vehicle_pings.sql ===
+
+
+WITH watermark AS (
+    
+    SELECT COALESCE(MAX(ping_timestamp_toronto), TIMESTAMP '1970-01-01 00:00:00') AS max_ts
+    FROM "awsdatacatalog"."ttc_gold_db"."fct_vehicle_pings"
+    
+),
+
+source_pings AS (
+    SELECT v.*
+    FROM "awsdatacatalog"."ttc_gold_db"."stg_silver__vehicles" v
+    
+    CROSS JOIN watermark w
+    -- Read 15 extra minutes purely as lookback context for LAG()
+    WHERE v.ping_date >= CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '2' DAY
+      AND v.ping_timestamp_toronto >= w.max_ts - INTERVAL '15' MINUTE
+    
+),
+
+kinematics AS (
+    SELECT
+        *,
+        LAG(ping_timestamp_utc) OVER (
+            PARTITION BY vehicle_id
+            ORDER BY ping_timestamp_utc ASC
+        ) AS prev_ping_timestamp_utc,
+        LAG(latitude) OVER (
+            PARTITION BY vehicle_id
+            ORDER BY ping_timestamp_utc ASC
+        ) AS prev_latitude,
+        LAG(longitude) OVER (
+            PARTITION BY vehicle_id
+            ORDER BY ping_timestamp_utc ASC
+        ) AS prev_longitude,
+        LAG(route_id) OVER (
+            PARTITION BY vehicle_id
+            ORDER BY ping_timestamp_utc ASC
+        ) AS prev_route_id
+    FROM source_pings
+),
+
+calculated_metrics AS (
+    SELECT
+        c.*,
+        -- Elapsed seconds since the vehicle's previous GPS ping
+        CASE
+            WHEN c.prev_ping_timestamp_utc IS NOT NULL
+                THEN DATE_DIFF('second', c.prev_ping_timestamp_utc, c.ping_timestamp_utc)
+            ELSE NULL
+        END AS seconds_since_prev_ping,
+
+        -- Haversine surface distance in meters between consecutive GPS coordinates
+        CASE
+            WHEN c.prev_latitude IS NOT NULL
+             AND c.prev_longitude IS NOT NULL
+             AND c.latitude IS NOT NULL
+             AND c.longitude IS NOT NULL
+                THEN 2.0 * 6371000.0 * ASIN(
+                    SQRT(
+                        LEAST(
+                            1.0,
+                            POWER(SIN(RADIANS(c.latitude - c.prev_latitude) / 2.0), 2)
+                            + COS(RADIANS(c.prev_latitude))
+                            * COS(RADIANS(c.latitude))
+                            * POWER(SIN(RADIANS(c.longitude - c.prev_longitude) / 2.0), 2)
+                        )
+                    )
+                )
+            ELSE NULL
+        END AS distance_from_prev_ping_meters
+    FROM kinematics c
+    
+    CROSS JOIN watermark w
+    -- Drop the 15 min lookback rows now that LAG() is done; keep ONLY new pings from this batch
+    WHERE c.ping_timestamp_toronto > w.max_ts
+    
+),
+
+enriched_facts AS (
+    SELECT
+        -- Surrogate Fact Key
+        TO_HEX(MD5(TO_UTF8(CONCAT(c.vehicle_id, '|', CAST(c.ping_timestamp_utc AS VARCHAR))))) AS ping_sk,
+
+        -- Dimension Foreign Keys (SCD Type 2 point-in-time joins via feed_version)
+        TO_HEX(MD5(TO_UTF8(c.vehicle_id)))                                                    AS vehicle_sk,
+        r.route_sk,
+        s.stop_sk,
+
+        -- Natural Keys
+        c.vehicle_id,
+        c.route_id,
+        c.trip_id,
+        c.stop_id,
+        c.feed_version,
+
+        -- Spatial & Telemetry Measures
+        c.latitude,
+        c.longitude,
+        c.bearing,
+        c.odometer,
+        c.current_stop_sequence,
+        c.current_status,
+        COALESCE(c.occupancy_status, 'NO_DATA_AVAILABLE')                                     AS occupancy_level,
+        (c.current_status = 'STOPPED_AT')                                                     AS is_at_stop,
+        (c.route_id IS NULL)                                                                  AS is_deadheading,
+
+        -- Kinematics & Derived Speed (filtered for valid 1sâ€“180s intervals and <= 120 km/h)
+        c.seconds_since_prev_ping,
+        ROUND(c.distance_from_prev_ping_meters, 2)                                            AS distance_from_prev_ping_meters,
+        ROUND(c.reported_speed_mps * 3.6, 2)                                                  AS reported_speed_kmh,
+        CASE
+            WHEN c.seconds_since_prev_ping BETWEEN 1 AND 180
+             AND (c.distance_from_prev_ping_meters / c.seconds_since_prev_ping) * 3.6 <= 120.0
+                THEN ROUND((c.distance_from_prev_ping_meters / c.seconds_since_prev_ping) * 3.6, 2)
+            ELSE NULL
+        END                                                                                   AS calculated_speed_kmh,
+        CASE
+            WHEN c.seconds_since_prev_ping BETWEEN 1 AND 180
+             AND (c.distance_from_prev_ping_meters / c.seconds_since_prev_ping) * 3.6 < 2.0
+                THEN TRUE
+            ELSE FALSE
+        END                                                                                   AS is_stationary,
+
+        -- Time & Service Period Attributes (Toronto Local Time)
+        c.ping_timestamp_utc,
+        c.ping_timestamp_toronto,
+        EXTRACT(HOUR FROM c.ping_timestamp_toronto)                                           AS ping_hour_toronto,
+        DAY_OF_WEEK(c.ping_timestamp_toronto)                                                 AS day_of_week_num,
+        (DAY_OF_WEEK(c.ping_timestamp_toronto) IN (6, 7))                                     AS is_weekend,
+        CASE
+            WHEN DAY_OF_WEEK(c.ping_timestamp_toronto) IN (6, 7)
+                THEN 'Weekend'
+            WHEN EXTRACT(HOUR FROM c.ping_timestamp_toronto) BETWEEN 6 AND 8
+                THEN 'AM Peak (06:00-09:00)'
+            WHEN EXTRACT(HOUR FROM c.ping_timestamp_toronto) BETWEEN 9 AND 14
+                THEN 'Midday (09:00-15:00)'
+            WHEN EXTRACT(HOUR FROM c.ping_timestamp_toronto) BETWEEN 15 AND 18
+                THEN 'PM Peak (15:00-19:00)'
+            WHEN EXTRACT(HOUR FROM c.ping_timestamp_toronto) BETWEEN 19 AND 23
+                THEN 'Evening (19:00-00:00)'
+            ELSE 'Overnight (00:00-06:00)'
+        END                                                                                   AS service_period,
+
+        -- Iceberg Partition Column
+        c.ping_date
+    FROM calculated_metrics c
+    LEFT JOIN "awsdatacatalog"."ttc_gold_db"."dim_routes" r
+        ON c.route_id = r.route_id
+       AND c.feed_version = r.feed_version
+    LEFT JOIN "awsdatacatalog"."ttc_gold_db"."dim_stops" s
+        ON c.stop_id = s.stop_id
+       AND c.feed_version = s.feed_version
+)
+
+SELECT *
+FROM enriched_facts
+
+=== target\compiled\ttc_gold\models\staging\stg_silver__routes.sql ===
+SELECT
+    r.route_id,
+    r.agency_id,
+    r.route_short_name,
+    r.route_long_name,
+    r.route_type,
+    CASE r.route_type
+        WHEN 0 THEN 'Streetcar'
+        WHEN 1 THEN 'Subway'
+        WHEN 2 THEN 'Rail'
+        WHEN 3 THEN 'Bus'
+        ELSE 'Other'
+    END AS transit_mode,
+    r.route_color,
+    r.route_text_color,
+    r.feed_version,
+    f.feed_start_date AS valid_from,
+    f.feed_end_date   AS valid_to
+FROM "awsdatacatalog"."ttc_silver_db"."routes" r
+LEFT JOIN "awsdatacatalog"."ttc_silver_db"."dim_feed_versions" f
+    ON r.feed_version = f.feed_version
+
+=== target\compiled\ttc_gold\models\staging\stg_silver__stop_times.sql ===
+SELECT
+    st.trip_id,
+    st.stop_id,
+    st.stop_sequence,
+    st.arrival_time   AS scheduled_arrival_time,
+    st.departure_time AS scheduled_departure_time,
+    st.shape_dist_traveled,
+    st.timepoint,
+    st.feed_version
+FROM "awsdatacatalog"."ttc_silver_db"."stop_times" st
+
+=== target\compiled\ttc_gold\models\staging\stg_silver__stops.sql ===
+SELECT
+    s.stop_id,
+    s.stop_code,
+    s.stop_name,
+    s.stop_lat,
+    s.stop_lon,
+    s.location_type,
+    s.parent_station,
+    s.wheelchair_boarding,
+    s.feed_version,
+    f.feed_start_date AS valid_from,
+    f.feed_end_date   AS valid_to
+FROM "awsdatacatalog"."ttc_silver_db"."stops" s
+LEFT JOIN "awsdatacatalog"."ttc_silver_db"."dim_feed_versions" f
+    ON s.feed_version = f.feed_version
+
+=== target\compiled\ttc_gold\models\staging\stg_silver__vehicles.sql ===
+SELECT
+    v.entity_id,
+    v.vehicle_id,
+    v.trip_id,
+    v.route_id,
+    v.trip_start_time,
+    v.trip_start_date,
+    v.schedule_relationship,
+    v.latitude,
+    v.longitude,
+    v.bearing,
+    v.speed AS reported_speed_mps,
+    v.odometer,
+    v.current_stop_sequence,
+    v.current_status,
+    v.stop_id,
+    v.occupancy_status,
+    v.timestamp AS ping_timestamp_utc,
+    CAST(
+        DATE_FORMAT(
+            AT_TIMEZONE(WITH_TIMEZONE(v.timestamp, 'UTC'), 'America/Toronto'),
+            '%Y-%m-%d %H:%i:%s.%f'
+        ) AS TIMESTAMP
+    ) AS ping_timestamp_toronto,
+    CAST(v.silver_date AS DATE) AS ping_date,
+    CAST(v.silver_hour AS INTEGER) AS ping_hour,
+    f.feed_version
+FROM "awsdatacatalog"."ttc_silver_db"."vehicles" v
+LEFT JOIN "awsdatacatalog"."ttc_silver_db"."dim_feed_versions" f
+    ON CAST(AT_TIMEZONE(CAST(v.timestamp AS TIMESTAMP WITH TIME ZONE), 'America/Toronto') AS TIMESTAMP) >= f.feed_start_date
+   AND CAST(AT_TIMEZONE(CAST(v.timestamp AS TIMESTAMP WITH TIME ZONE), 'America/Toronto') AS TIMESTAMP) < COALESCE(f.feed_end_date, TIMESTAMP '2099-12-31 23:59:59')
+
+=== target\run\ttc_gold\models\marts\core\dim_routes.sql ===
+SELECT '{"rowcount":225,"data_scanned_in_bytes":5382}';
+
+=== target\run\ttc_gold\models\marts\core\dim_stops.sql ===
+SELECT '{"rowcount":9075,"data_scanned_in_bytes":423283}';
+
+=== target\run\ttc_gold\models\marts\core\dim_vehicles.sql ===
+
+    
+      
+    SELECT '{"rowcount":2171,"data_scanned_in_bytes":116815}'
+    
+  
+
+=== target\run\ttc_gold\models\marts\core\fct_vehicle_pings.sql ===
+
+    
+      
+    SELECT '{"rowcount":1007733,"data_scanned_in_bytes":187271257}'
+    
+  
+
+=== target\run\ttc_gold\models\staging\stg_silver__routes.sql ===
+create or replace view
+    "awsdatacatalog"."ttc_gold_db"."stg_silver__routes"
+  as
+    SELECT
+    r.route_id,
+    r.agency_id,
+    r.route_short_name,
+    r.route_long_name,
+    r.route_type,
+    CASE r.route_type
+        WHEN 0 THEN 'Streetcar'
+        WHEN 1 THEN 'Subway'
+        WHEN 2 THEN 'Rail'
+        WHEN 3 THEN 'Bus'
+        ELSE 'Other'
+    END AS transit_mode,
+    r.route_color,
+    r.route_text_color,
+    r.feed_version,
+    f.feed_start_date AS valid_from,
+    f.feed_end_date   AS valid_to
+FROM "awsdatacatalog"."ttc_silver_db"."routes" r
+LEFT JOIN "awsdatacatalog"."ttc_silver_db"."dim_feed_versions" f
+    ON r.feed_version = f.feed_version
+
+
+=== target\run\ttc_gold\models\staging\stg_silver__stop_times.sql ===
+create or replace view
+    "awsdatacatalog"."ttc_gold_db"."stg_silver__stop_times"
+  as
+    SELECT
+    st.trip_id,
+    st.stop_id,
+    st.stop_sequence,
+    st.arrival_time   AS scheduled_arrival_time,
+    st.departure_time AS scheduled_departure_time,
+    st.shape_dist_traveled,
+    st.timepoint,
+    st.feed_version
+FROM "awsdatacatalog"."ttc_silver_db"."stop_times" st
+
+
+=== target\run\ttc_gold\models\staging\stg_silver__stops.sql ===
+create or replace view
+    "awsdatacatalog"."ttc_gold_db"."stg_silver__stops"
+  as
+    SELECT
+    s.stop_id,
+    s.stop_code,
+    s.stop_name,
+    s.stop_lat,
+    s.stop_lon,
+    s.location_type,
+    s.parent_station,
+    s.wheelchair_boarding,
+    s.feed_version,
+    f.feed_start_date AS valid_from,
+    f.feed_end_date   AS valid_to
+FROM "awsdatacatalog"."ttc_silver_db"."stops" s
+LEFT JOIN "awsdatacatalog"."ttc_silver_db"."dim_feed_versions" f
+    ON s.feed_version = f.feed_version
+
+
+=== target\run\ttc_gold\models\staging\stg_silver__vehicles.sql ===
+create or replace view
+    "awsdatacatalog"."ttc_gold_db"."stg_silver__vehicles"
+  as
+    SELECT
+    v.entity_id,
+    v.vehicle_id,
+    v.trip_id,
+    v.route_id,
+    v.trip_start_time,
+    v.trip_start_date,
+    v.schedule_relationship,
+    v.latitude,
+    v.longitude,
+    v.bearing,
+    v.speed AS reported_speed_mps,
+    v.odometer,
+    v.current_stop_sequence,
+    v.current_status,
+    v.stop_id,
+    v.occupancy_status,
+    v.timestamp AS ping_timestamp_utc,
+    CAST(
+        DATE_FORMAT(
+            AT_TIMEZONE(WITH_TIMEZONE(v.timestamp, 'UTC'), 'America/Toronto'),
+            '%Y-%m-%d %H:%i:%s.%f'
+        ) AS TIMESTAMP
+    ) AS ping_timestamp_toronto,
+    CAST(v.silver_date AS DATE) AS ping_date,
+    CAST(v.silver_hour AS INTEGER) AS ping_hour,
+    f.feed_version
+FROM "awsdatacatalog"."ttc_silver_db"."vehicles" v
+LEFT JOIN "awsdatacatalog"."ttc_silver_db"."dim_feed_versions" f
+    ON CAST(AT_TIMEZONE(CAST(v.timestamp AS TIMESTAMP WITH TIME ZONE), 'America/Toronto') AS TIMESTAMP) >= f.feed_start_date
+   AND CAST(AT_TIMEZONE(CAST(v.timestamp AS TIMESTAMP WITH TIME ZONE), 'America/Toronto') AS TIMESTAMP) < COALESCE(f.feed_end_date, TIMESTAMP '2099-12-31 23:59:59')
+
+
