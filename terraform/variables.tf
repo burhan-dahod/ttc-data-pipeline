@@ -41,3 +41,21 @@ variable "glue_gold_database_name" {
   description = "The name of the AWS Glue database for gold tables"
   default     = "ttc_gold_db"
 }
+
+variable "silver_static_image_tag" {
+  type        = string
+  description = "Docker image tag for the Silver Static GTFS Lambda container"
+  default     = "latest"
+}
+
+variable "silver_vehicles_image_tag" {
+  type        = string
+  description = "Docker image tag for the Silver Vehicles Lambda container"
+  default     = "latest"
+}
+
+variable "gold_image_tag" {
+  type        = string
+  description = "Docker image tag for the Gold dbt Lambda container"
+  default     = "latest"
+}

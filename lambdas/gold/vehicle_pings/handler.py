@@ -81,7 +81,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     args = [
         command,
-        "--no-parallel",
+        "--threads", "1",
         "--project-dir", os.environ.get("DBT_PROJECT_DIR", "/var/task/dbt_project"),
         "--profiles-dir", os.environ.get("DBT_PROFILES_DIR", "/var/task/dbt_project"),
         "--target", os.environ.get("DBT_TARGET", "prod"),

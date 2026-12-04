@@ -14,6 +14,25 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      # Detect which containerized Lambda codebases changed in this push
+      - name: Check Changed Paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            silver_static:
+              - 'lambdas/silver/static_gtfs/**'
+              - '!lambdas/silver/static_gtfs/*.ipynb'
+            silver_vehicles:
+              - 'lambdas/silver/vehicles/**'
+              - '!lambdas/silver/vehicles/*.ipynb'
+            gold_dbt:
+              - 'lambdas/gold/vehicle_pings/**'
+              - 'dbt_project/**'
+              - '!dbt_project/target/**'
+              - '!dbt_project/logs/**'
+              - '!dbt_project/*.txt'
+
       # Set up Python environment to build dependencies
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -76,10 +95,15 @@ jobs:
       # Login to Amazon ECR
       - name: Login to Amazon ECR
         id: login-ecr
+        if: >
+          steps.filter.outputs.silver_static == 'true' ||
+          steps.filter.outputs.silver_vehicles == 'true' ||
+          steps.filter.outputs.gold_dbt == 'true'
         uses: aws-actions/amazon-ecr-login@v2
 
       # Build & Push Silver GTFS Docker Image
       - name: Build, tag, and push Silver Static GTFS Docker image
+        if: steps.filter.outputs.silver_static == 'true'
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           REPOSITORY: ttc-silver-static-gtfs-repo
@@ -92,6 +116,7 @@ jobs:
 
       # Build & Push Silver Vehicles Docker Image
       - name: Build, tag, and push Silver Vehicles Docker image
+        if: steps.filter.outputs.silver_vehicles == 'true'
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           REPOSITORY: ttc-silver-vehicles-repo
@@ -104,6 +129,7 @@ jobs:
 
       # Build & Push Gold dbt Docker Image
       - name: Build, tag, and push Gold dbt Docker image
+        if: steps.filter.outputs.gold_dbt == 'true'
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           REPOSITORY: ttc-gold-dbt-repo
@@ -125,7 +151,9 @@ jobs:
           TF_VAR_glue_silver_database_name: "ttc_silver_db"
           TF_VAR_glue_gold_database_name: "ttc_gold_db"
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
-          TF_VAR_image_tag: ${{ github.sha }}
+          TF_VAR_silver_static_image_tag: ${{ steps.filter.outputs.silver_static == 'true' && github.sha || 'latest' }}
+          TF_VAR_silver_vehicles_image_tag: ${{ steps.filter.outputs.silver_vehicles == 'true' && github.sha || 'latest' }}
+          TF_VAR_gold_image_tag: ${{ steps.filter.outputs.gold_dbt == 'true' && github.sha || 'latest' }}
         run: |
           cd terraform
           terraform apply -auto-approve

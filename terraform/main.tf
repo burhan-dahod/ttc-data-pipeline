@@ -49,7 +49,7 @@ module "silver_static_gtfs" {
   silver_bucket_arn         = module.storage.silver_bucket_arn
   silver_bucket_name        = module.storage.silver_bucket_name
   bronze_bucket_name        = module.storage.bronze_bucket_name
-  image_tag                 = var.image_tag
+  image_tag                 = var.silver_static_image_tag
 }
 
 module "silver_vehicles_ingest" {
@@ -60,7 +60,7 @@ module "silver_vehicles_ingest" {
   silver_bucket_arn         = module.storage.silver_bucket_arn
   glue_silver_database_name = var.glue_silver_database_name
   aws_region                = var.aws_region
-  image_tag                 = var.image_tag
+  image_tag                 = var.silver_vehicles_image_tag
   depends_on                = [module.silver_static_gtfs]
 }
 
@@ -72,6 +72,6 @@ module "gold_dbt" {
   glue_silver_database_name = var.glue_silver_database_name
   glue_gold_database_name   = var.glue_gold_database_name
   aws_region                = var.aws_region
-  image_tag                 = var.image_tag
+  image_tag                 = var.gold_image_tag
   depends_on                = [module.silver_static_gtfs, module.silver_vehicles_ingest]
 }
