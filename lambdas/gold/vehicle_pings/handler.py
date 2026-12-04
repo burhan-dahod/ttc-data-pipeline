@@ -7,6 +7,7 @@ from typing import Any
 from dbt.cli.main import dbtRunner
 
 # Prevent POSIX SemLock [Errno 13] inside Lambda's sandboxed multiprocessing context
+mp_context_module.BaseContext.Lock = lambda self: threading.Lock()
 mp_context_module.BaseContext.RLock = lambda self: threading.RLock()
 
 logger = logging.getLogger()
