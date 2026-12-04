@@ -35,17 +35,17 @@ output "silver_vehicles_lambda_function_name" {
   description = "The name of the deployed Silver vehicles Lambda function"
 }
 
-output "gold_lambda_function_name" {
-  value       = module.gold_dbt.lambda_function_name
-  description = "The name of the deployed Gold dbt Lambda function"
+output "gold_codebuild_project_name" {
+  value       = module.gold_dbt.codebuild_project_name
+  description = "The name of the deployed Gold dbt CodeBuild project"
 }
 
-output "gold_lambda_function_arn" {
-  value       = module.gold_dbt.lambda_function_arn
-  description = "The ARN of the deployed Gold dbt Lambda function"
+output "gold_codebuild_project_arn" {
+  value       = module.gold_dbt.codebuild_project_arn
+  description = "The ARN of the deployed Gold dbt CodeBuild project"
 }
 
-output "gold_ecr_repository_url" {
-  value       = module.gold_dbt.ecr_repository_url
-  description = "ECR repository URL for the Gold dbt Docker image"
+output "gold_github_connection_arn" {
+  value       = module.gold_dbt.github_connection_arn
+  description = "ARN of the GitHub CodeConnection (complete handshake in AWS Console if Pending)"
 }

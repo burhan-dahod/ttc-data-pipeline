@@ -41,3 +41,8 @@ variable "glue_gold_database_name" {
   description = "The name of the AWS Glue database for gold tables"
   default     = "ttc_gold_db"
 }
+
+variable "github_repo_url" {
+  type        = string
+  description = "HTTPS URL of the GitHub repository for CodeBuild"
+}

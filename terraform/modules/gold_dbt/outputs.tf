@@ -1,14 +1,14 @@
-output "lambda_function_name" {
-  value       = aws_lambda_function.gold_dbt.function_name
-  description = "Name of the deployed Gold dbt Lambda function"
+output "codebuild_project_name" {
+  value       = aws_codebuild_project.gold_dbt.name
+  description = "Name of the deployed Gold dbt CodeBuild project"
 }
 
-output "lambda_function_arn" {
-  value       = aws_lambda_function.gold_dbt.arn
-  description = "ARN of the deployed Gold dbt Lambda function"
+output "codebuild_project_arn" {
+  value       = aws_codebuild_project.gold_dbt.arn
+  description = "ARN of the deployed Gold dbt CodeBuild project"
 }
 
-output "ecr_repository_url" {
-  value       = aws_ecr_repository.gold_dbt_repo.repository_url
-  description = "ECR repository URL for the Gold dbt Docker image"
+output "github_connection_arn" {
+  value       = aws_codestarconnections_connection.github.arn
+  description = "ARN of the AWS CodeConnections GitHub connection (approve once in AWS Console)"
 }

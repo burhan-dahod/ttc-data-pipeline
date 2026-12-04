@@ -31,20 +31,19 @@ variable "aws_region" {
   default     = "us-east-2"
 }
 
-variable "image_tag" {
+variable "github_repo_url" {
   type        = string
-  description = "Docker image tag for the Gold dbt Lambda container"
-  default     = "latest"
+  description = "HTTPS URL of the GitHub repository"
 }
 
-variable "schedule_expression" {
+variable "github_branch" {
   type        = string
-  description = "EventBridge schedule expression for Gold dbt runs"
-  default     = "cron(15 * * * ? *)"
+  description = "Git branch CodeBuild pulls dbt_project from"
+  default     = "main"
 }
 
-variable "enable_schedule" {
-  type        = bool
-  description = "Whether to create an EventBridge schedule rule for the Gold dbt Lambda"
-  default     = false
+variable "buildspec_path" {
+  type        = string
+  description = "Path to buildspec.yml relative to repository root"
+  default     = "dbt_project/buildspec.yml"
 }

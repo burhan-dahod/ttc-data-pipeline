@@ -1,16 +1,12 @@
-# ECR Repository for the Gold dbt Docker Image
-resource "aws_ecr_repository" "gold_dbt_repo" {
-  name                 = "ttc-gold-dbt-repo"
-  image_tag_mutability = "MUTABLE"
-
-  image_scanning_configuration {
-    scan_on_push = true
-  }
+# AWS CodeConnections link to GitHub (requires 1-click approval in AWS Console after initial apply)
+resource "aws_codestarconnections_connection" "github" {
+  name          = "ttc-pipeline-github"
+  provider_type = "GitHub"
 }
 
-# IAM Execution Role for Gold dbt Lambda
-resource "aws_iam_role" "gold_dbt_lambda_role" {
-  name = "ttc-gold-dbt-lambda-role"
+# IAM Service Role for Gold dbt CodeBuild Project
+resource "aws_iam_role" "gold_dbt_codebuild_role" {
+  name = "ttc-gold-dbt-codebuild-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -18,21 +14,45 @@ resource "aws_iam_role" "gold_dbt_lambda_role" {
       Action = "sts:AssumeRole"
       Effect = "Allow"
       Principal = {
-        Service = "lambda.amazonaws.com"
+        Service = "codebuild.amazonaws.com"
       }
     }]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "gold_dbt_lambda_basic" {
-  role       = aws_iam_role.gold_dbt_lambda_role.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+# CloudWatch Logs & CodeConnections permissions for CodeBuild
+resource "aws_iam_role_policy" "gold_dbt_codebuild_base" {
+  name = "ttc-gold-dbt-codebuild-base"
+  role = aws_iam_role.gold_dbt_codebuild_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ]
+        Resource = "*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "codestar-connections:UseConnection",
+          "codeconnections:UseConnection"
+        ]
+        Resource = aws_codestarconnections_connection.github.arn
+      }
+    ]
+  })
 }
 
 # S3 Read access to Silver and Read/Write access to Gold (Iceberg warehouse + Athena staging)
 resource "aws_iam_role_policy" "gold_dbt_s3_access" {
   name = "ttc-gold-dbt-s3-access"
-  role = aws_iam_role.gold_dbt_lambda_role.id
+  role = aws_iam_role.gold_dbt_codebuild_role.id
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -69,7 +89,7 @@ resource "aws_iam_role_policy" "gold_dbt_s3_access" {
 # Athena query execution permissions for dbt-athena
 resource "aws_iam_role_policy" "gold_dbt_athena_access" {
   name = "ttc-gold-dbt-athena-access"
-  role = aws_iam_role.gold_dbt_lambda_role.id
+  role = aws_iam_role.gold_dbt_codebuild_role.id
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -92,7 +112,7 @@ resource "aws_iam_role_policy" "gold_dbt_athena_access" {
 # Glue Catalog access for reading Silver and creating/updating Gold views and Iceberg tables
 resource "aws_iam_role_policy" "gold_dbt_glue_access" {
   name = "ttc-gold-dbt-glue-access"
-  role = aws_iam_role.gold_dbt_lambda_role.id
+  role = aws_iam_role.gold_dbt_codebuild_role.id
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -141,46 +161,60 @@ resource "aws_iam_role_policy" "gold_dbt_glue_access" {
   })
 }
 
-# Containerized Gold dbt Lambda Function
-resource "aws_lambda_function" "gold_dbt" {
-  function_name = "ttc-gold-dbt-lambda"
-  role          = aws_iam_role.gold_dbt_lambda_role.arn
-  package_type  = "Image"
-  image_uri     = "${aws_ecr_repository.gold_dbt_repo.repository_url}:${var.image_tag}"
-  timeout       = 300
-  memory_size   = 1024
+# AWS CodeBuild Project to Execute dbt-athena
+resource "aws_codebuild_project" "gold_dbt" {
+  name          = "ttc-gold-dbt-runner"
+  description   = "Runs dbt-athena transformations and tests for the TTC Gold star schema"
+  service_role  = aws_iam_role.gold_dbt_codebuild_role.arn
+  build_timeout = 30
+
+  artifacts {
+    type = "NO_ARTIFACTS"
+  }
 
   environment {
-    variables = {
-      DBT_PROJECT_DIR  = "/var/task/dbt_project"
-      DBT_PROFILES_DIR = "/var/task/dbt_project"
-      DBT_TARGET       = "prod"
-      GOLD_BUCKET_NAME = var.gold_bucket_name
-      AWS_REGION_NAME  = var.aws_region
+    compute_type                = "BUILD_GENERAL1_SMALL"
+    image                       = "aws/codebuild/standard:7.0"
+    type                        = "LINUX_CONTAINER"
+    image_pull_credentials_type = "CODEBUILD"
+
+    environment_variable {
+      name  = "DBT_PROFILES_DIR"
+      value = "."
+    }
+
+    environment_variable {
+      name  = "DBT_TARGET"
+      value = "prod"
+    }
+
+    environment_variable {
+      name  = "DBT_ARGS"
+      value = ""
+    }
+
+    environment_variable {
+      name  = "GOLD_BUCKET_NAME"
+      value = var.gold_bucket_name
+    }
+
+    environment_variable {
+      name  = "AWS_REGION_NAME"
+      value = var.aws_region
     }
   }
-}
 
-# Optional EventBridge Rule
-resource "aws_cloudwatch_event_rule" "gold_dbt_schedule" {
-  count               = var.enable_schedule ? 1 : 0
-  name                = "ttc-gold-dbt-schedule"
-  description         = "Trigger TTC Gold dbt Lambda on schedule"
-  schedule_expression = var.schedule_expression
-}
+  source {
+    type            = "GITHUB"
+    location        = var.github_repo_url
+    git_clone_depth = 1
+    buildspec       = var.buildspec_path
 
-resource "aws_cloudwatch_event_target" "invoke_gold_dbt_lambda" {
-  count     = var.enable_schedule ? 1 : 0
-  rule      = aws_cloudwatch_event_rule.gold_dbt_schedule[0].name
-  target_id = "gold_dbt_lambda"
-  arn       = aws_lambda_function.gold_dbt.arn
-}
+    auth {
+      type     = "CODECONNECTIONS"
+      resource = aws_codestarconnections_connection.github.arn
+    }
+  }
 
-resource "aws_lambda_permission" "allow_eventbridge_to_call_gold_dbt" {
-  count         = var.enable_schedule ? 1 : 0
-  statement_id  = "AllowExecutionFromEventBridgeGoldDbt"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.gold_dbt.function_name
-  principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.gold_dbt_schedule[0].arn
+  source_version = var.github_branch
 }

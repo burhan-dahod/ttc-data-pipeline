@@ -1,0 +1,23 @@
+version: 0.2
+
+env:
+  variables:
+    DBT_PROFILES_DIR: "."
+    DBT_TARGET: "prod"
+    DBT_ARGS: ""
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - echo "Installing dbt-athena-community..."
+      - pip install --quiet --upgrade pip
+      - pip install --quiet "dbt-athena-community>=1.8.0,<1.10.0"
+
+  build:
+    commands:
+      - cd dbt_project
+      - echo "Running dbt build in $(pwd) with target=$DBT_TARGET args='$DBT_ARGS'"
+      - dbt debug --target "$DBT_TARGET"
+      - dbt build --target "$DBT_TARGET" $DBT_ARGS
