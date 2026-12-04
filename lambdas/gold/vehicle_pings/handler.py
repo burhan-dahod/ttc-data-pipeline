@@ -4,6 +4,10 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+# Ensure HOME and XDG config paths point to writable /tmp before dbt initializes
+os.environ.setdefault("HOME", "/tmp")
+os.environ.setdefault("XDG_CONFIG_HOME", "/tmp")
+
 from dbt.cli.main import dbtRunner, dbtRunnerResult
 
 logger = logging.getLogger()
@@ -18,6 +22,7 @@ DBT_LOG_PATH = "/tmp/logs"
 
 def _prepare_tmp_dirs() -> None:
     """Ensure clean writable /tmp directories on warm Lambda container reuse."""
+    os.chdir("/tmp")
     for path_str in (DBT_TARGET_PATH, DBT_LOG_PATH):
         path = Path(path_str)
         if path.exists():
@@ -79,7 +84,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             node_results.append({
                 "node": r.node.name,
                 "status": str(r.status),
-                "execution_time_sec": round(r.execution_time, 2),
+                "execution_time_sec": round(r.execution_time, 2) if r.execution_time is not None else None,
             })
 
     summary = {
