@@ -24,6 +24,7 @@ module "storage" {
   source             = "./modules/storage"
   bronze_bucket_name = var.bronze_bucket_name
   silver_bucket_name = var.silver_bucket_name
+  gold_bucket_name   = var.gold_bucket_name
   silver_lambda_arn  = module.silver_static_gtfs.silver_lambda_arn
 }
 
@@ -879,11 +880,58 @@ resource "aws_s3_bucket_notification" "bronze_bucket_notification" {
   }
 }
 
+# Gold Layer S3 Bucket for Dimensional Star Schema Parquet Tables
+resource "aws_s3_bucket" "gold_bucket" {
+  bucket = var.gold_bucket_name
+
+  tags = {
+    Environment = "Production"
+    Layer       = "Gold"
+    Project     = "TTC-Data-Pipeline"
+  }
+}
+
+resource "aws_s3_bucket_versioning" "gold_versioning" {
+  bucket = aws_s3_bucket.gold_bucket.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "gold_block" {
+  bucket = aws_s3_bucket.gold_bucket.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# Auto-delete temporary dbt/Athena query staging files after 7 days
+resource "aws_s3_bucket_lifecycle_configuration" "gold_staging_cleanup" {
+  bucket = aws_s3_bucket.gold_bucket.id
+
+  rule {
+    id     = "expire-athena-dbt-staging"
+    status = "Enabled"
+
+    filter {
+      prefix = "athena-staging/"
+    }
+
+    expiration {
+      days = 7
+    }
+  }
+}
+
 === modules\storage\outputs.tf ===
 output "bronze_bucket_name" { value = aws_s3_bucket.bronze_bucket.id }
 output "silver_bucket_name" { value = aws_s3_bucket.silver_bucket.id }
 output "bronze_bucket_arn" { value = aws_s3_bucket.bronze_bucket.arn }
 output "silver_bucket_arn" { value = aws_s3_bucket.silver_bucket.arn }
+output "gold_bucket_name" { value = aws_s3_bucket.gold_bucket.id }
+output "gold_bucket_arn"  { value = aws_s3_bucket.gold_bucket.arn }
 
 output "bronze_notification_id" {
   value       = aws_s3_bucket_notification.bronze_bucket_notification.id
@@ -894,6 +942,7 @@ output "bronze_notification_id" {
 variable "bronze_bucket_name" { type = string }
 variable "silver_bucket_name" { type = string }
 variable "silver_lambda_arn"  { type = string }
+variable "gold_bucket_name"   { type = string }
 
 === outputs.tf ===
 # terraform/outputs.tf
@@ -906,6 +955,11 @@ output "bronze_bucket_id" {
 output "silver_bucket_id" {
   value       = module.storage.silver_bucket_name
   description = "The name of the S3 Silver bucket"
+}
+
+output "gold_bucket_id" {
+  value       = module.storage.gold_bucket_name
+  description = "The name of the S3 Gold bucket"
 }
 
 output "glue_silver_database_name" {
@@ -960,5 +1014,10 @@ variable "image_tag" {
   type        = string
   description = "Docker image tag passed from GitHub Actions CI/CD"
   default     = "latest"
+}
+
+variable "gold_bucket_name" {
+  type        = string
+  description = "The S3 bucket name for gold layer data"
 }
 

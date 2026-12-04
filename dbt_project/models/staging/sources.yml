@@ -1,0 +1,22 @@
+version: 2
+
+sources:
+  - name: ttc_silver
+    database: awsdatacatalog
+    schema: ttc_silver_db
+    description: "Cleaned and deduplicated TTC Silver layer tables in AWS Glue"
+    tables:
+      - name: vehicles
+        description: "Deduplicated 1-minute vehicle telemetry pings partitioned by silver_date and silver_hour"
+      - name: routes
+        description: "TTC transit routes partitioned by feed_version"
+      - name: stops
+        description: "TTC physical stops and stations partitioned by feed_version"
+      - name: stop_times
+        description: "Scheduled stop arrival and departure times per trip partitioned by feed_version"
+      - name: trips
+        description: "Scheduled transit trips partitioned by feed_version"
+      - name: calendar
+        description: "Weekly service day schedules partitioned by feed_version"
+      - name: dim_feed_versions
+        description: "Lookup table of GTFS static feed_version start and end dates"

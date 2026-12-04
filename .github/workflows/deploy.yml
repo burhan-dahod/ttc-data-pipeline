@@ -64,12 +64,14 @@ jobs:
           TF_VAR_silver_bucket_name: "ttc-data-silver-951928130946-us-east-2"
           TF_VAR_gold_bucket_name: "ttc-data-gold-951928130946-us-east-2"
           TF_VAR_glue_silver_database_name: "ttc_silver_db"
+          TF_VAR_glue_gold_database_name: "ttc_gold_db"
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
         run: |
           cd terraform
           terraform apply -auto-approve \
             -target=module.silver_static_gtfs.aws_ecr_repository.silver_static_gtfs_repo \
-            -target=module.silver_vehicles_ingest.aws_ecr_repository.silver_vehicles_repo
+            -target=module.silver_vehicles_ingest.aws_ecr_repository.silver_vehicles_repo \
+            -target=module.gold_dbt.aws_ecr_repository.gold_dbt_repo
 
       # Login to Amazon ECR
       - name: Login to Amazon ECR
@@ -100,6 +102,17 @@ jobs:
           docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
           docker push $REGISTRY/$REPOSITORY:latest
 
+      # Build & Push Gold dbt Docker Image
+      - name: Build, tag, and push Gold dbt Docker image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REPOSITORY: ttc-gold-dbt-repo
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build --platform linux/amd64 --provenance=false -f lambdas/gold/vehicle_pings/Dockerfile -t $REGISTRY/$REPOSITORY:$IMAGE_TAG -t $REGISTRY/$REPOSITORY:latest .
+          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+          docker push $REGISTRY/$REPOSITORY:latest
+
       # Apply Terraform infrastructure using GitHub Secrets and TF_VARs
       - name: Terraform Apply
         env:
@@ -110,6 +123,7 @@ jobs:
           TF_VAR_silver_bucket_name: "ttc-data-silver-951928130946-us-east-2"
           TF_VAR_gold_bucket_name: "ttc-data-gold-951928130946-us-east-2"
           TF_VAR_glue_silver_database_name: "ttc_silver_db"
+          TF_VAR_glue_gold_database_name: "ttc_gold_db"
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
           TF_VAR_image_tag: ${{ github.sha }}
         run: |

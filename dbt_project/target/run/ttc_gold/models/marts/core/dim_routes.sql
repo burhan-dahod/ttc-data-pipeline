@@ -1,0 +1,1 @@
+SELECT '{"rowcount":225,"data_scanned_in_bytes":5382}';

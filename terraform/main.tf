@@ -63,3 +63,15 @@ module "silver_vehicles_ingest" {
   image_tag                 = var.image_tag
   depends_on                = [module.silver_static_gtfs]
 }
+
+module "gold_dbt" {
+  source                    = "./modules/gold_dbt"
+  silver_bucket_arn         = module.storage.silver_bucket_arn
+  gold_bucket_name          = module.storage.gold_bucket_name
+  gold_bucket_arn           = module.storage.gold_bucket_arn
+  glue_silver_database_name = var.glue_silver_database_name
+  glue_gold_database_name   = var.glue_gold_database_name
+  aws_region                = var.aws_region
+  image_tag                 = var.image_tag
+  depends_on                = [module.silver_static_gtfs, module.silver_vehicles_ingest]
+}

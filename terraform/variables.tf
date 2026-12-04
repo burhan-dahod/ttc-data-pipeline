@@ -35,3 +35,9 @@ variable "gold_bucket_name" {
   type        = string
   description = "The S3 bucket name for gold layer data"
 }
+
+variable "glue_gold_database_name" {
+  type        = string
+  description = "The name of the AWS Glue database for gold tables"
+  default     = "ttc_gold_db"
+}

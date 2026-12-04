@@ -1,0 +1,38 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+terraform.tfvars
+.terraform/
+.terraform.lock.hcl
+terraform.tfstate
+terraform.tfstate.backup
+scope.txt
+.vscode/
+ttc_local.duckdb
+SurfaceGTFS.zip
+all_terraform.txt
+lambdas/**/*.ipynb
+backfill_silver_vehicles.py
+
+# Git & CI metadata
+.git/
+.github/
+.gitignore
+
+# dbt local runtime artifacts & user telemetry
+dbt_project/target/
+dbt_project/logs/
+dbt_project/.user.yml
+.user.yml
+
+# Extra pipeline directories & local archives not needed in Gold dbt image
+*.zip
+sandbox/
+spark/
+terraform/
+lambdas/bronze/
+lambdas/silver/
