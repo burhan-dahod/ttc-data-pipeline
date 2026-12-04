@@ -50,6 +50,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     _prepare_tmp_dirs()
 
     cli_args = [
+        "--single-threaded",
         command,
         "--project-dir", DBT_PROJECT_DIR,
         "--profiles-dir", DBT_PROFILES_DIR,
