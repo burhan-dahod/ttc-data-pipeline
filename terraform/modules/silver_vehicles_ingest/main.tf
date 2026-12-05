@@ -118,15 +118,8 @@ resource "aws_cloudwatch_event_rule" "silver_vehicles_schedule" {
 }
 
 resource "aws_cloudwatch_event_target" "invoke_silver_vehicles_lambda" {
-  rule      = aws_cloudwatch_event_rule.silver_vehicles_schedule.name
-  target_id = "silver_vehicles_lambda"
-  arn       = aws_lambda_function.silver_vehicles.arn
-}
-
-resource "aws_lambda_permission" "allow_eventbridge_to_call_silver_vehicles" {
-  statement_id  = "AllowExecutionFromEventBridgeSilverVehicles"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.silver_vehicles.function_name
-  principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.silver_vehicles_schedule.arn
+  rule     = aws_cloudwatch_event_rule.silver_vehicles_schedule.name
+  target_id = "vehicles_workflow"
+  arn      = var.state_machine_arn
+  role_arn = var.eventbridge_role_arn
 }

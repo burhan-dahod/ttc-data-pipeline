@@ -1,0 +1,111 @@
+{
+  "Comment": "A description of my state machine",
+  "StartAt": "RunBronzeStaticIngest",
+  "States": {
+    "RunBronzeStaticIngest": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Output": "{% {\n  \"input\": $states.input,\n  \"bronzeResult\": $states.result.Payload\n} %}",
+      "Arguments": {
+        "Payload": "{% $states.input %}",
+        "FunctionName": "arn:aws:lambda:us-east-2:951928130946:function:ttc-bronze-static-gtfs-ingest-lambda:$LATEST"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Next": "CheckNewFeed"
+    },
+    "CheckNewFeed": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Next": "RunSilverStaticGTFS",
+          "Condition": "{% $states.input.bronzeResult.has_new_feed = true %}"
+        }
+      ],
+      "Default": "NoNewFeedSucceed"
+    },
+    "RunSilverStaticGTFS": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Output": "{% {\n  \"input\": $states.input,\n  \"silverResult\": $states.result.Payload\n} %}",
+      "Arguments": {
+        "Payload": {
+          "s3_key": "{% $states.input.bronzeResult.s3_key %}"
+        },
+        "FunctionName": "arn:aws:lambda:us-east-2:951928130946:function:ttc-silver-static-gtfs-lambda:$LATEST"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Next": "CheckSilverProcessed"
+    },
+    "CheckSilverProcessed": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Next": "RunGoldStaticDimensions",
+          "Condition": "{% $states.input.silverResult.processed = true %}"
+        }
+      ],
+      "Default": "SkipGoldNotProcessed"
+    },
+    "RunGoldStaticDimensions": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Output": "{% $states.result.Payload %}",
+      "Arguments": {
+        "Payload": {
+          "command": "build",
+          "select": "+dim_routes +dim_stops"
+        },
+        "FunctionName": "arn:aws:lambda:us-east-2:951928130946:function:ttc-gold-dbt-lambda:$LATEST"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "End": true
+    },
+    "SkipGoldNotProcessed": {
+      "Type": "Succeed"
+    },
+    "NoNewFeedSucceed": {
+      "Type": "Succeed"
+    }
+  },
+  "QueryLanguage": "JSONata",
+  "TimeoutSeconds": 900
+}

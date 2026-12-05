@@ -87,15 +87,6 @@ resource "aws_lambda_function" "silver_static_gtfs" {
   }
 }
 
-# Grant S3 Permission to Invoke the Lambda Function
-resource "aws_lambda_permission" "allow_s3_bronze_trigger" {
-  statement_id  = "AllowExecutionFromS3BronzeBucket"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.silver_static_gtfs.function_name
-  principal     = "s3.amazonaws.com"
-  source_arn    = var.bronze_bucket_arn
-}
-
 resource "aws_iam_role_policy" "silver_glue_partitions" {
   name = "ttc-silver-glue-partitions-policy"
   role = aws_iam_role.silver_lambda_role.id

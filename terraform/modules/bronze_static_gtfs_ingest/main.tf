@@ -25,18 +25,10 @@ resource "aws_cloudwatch_event_rule" "static_schedule" {
   schedule_expression = "cron(0 6 * * ? *)"
 }
 
-# Point the EventBridge rule to the Lambda function as a target
+# Point the EventBridge rule to the Static GTFS Step Function as a target
 resource "aws_cloudwatch_event_target" "invoke_static_lambda_target" {
-  rule      = aws_cloudwatch_event_rule.static_schedule.name
-  target_id = "static_ingest_lambda"
-  arn       = aws_lambda_function.static_ingest.arn
-}
-
-# Grant EventBridge permission to invoke the static Lambda function
-resource "aws_lambda_permission" "allow_eventbridge_to_call_static_lambda" {
-  statement_id  = "AllowExecutionFromEventBridgeStatic"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.static_ingest.function_name
-  principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.static_schedule.arn
+  rule     = aws_cloudwatch_event_rule.static_schedule.name
+  target_id = "static_gtfs_workflow"
+  arn      = var.state_machine_arn
+  role_arn = var.eventbridge_role_arn
 }

@@ -40,17 +40,6 @@ resource "aws_s3_bucket_public_access_block" "silver_block" {
   restrict_public_buckets = true
 }
 
-# Configure S3 event trigger to invoke the Silver Lambda on new static GTFS uploads
-resource "aws_s3_bucket_notification" "bronze_bucket_notification" {
-  bucket = aws_s3_bucket.bronze_bucket.id
-
-  lambda_function {
-    lambda_function_arn = var.silver_lambda_arn
-    events              = ["s3:ObjectCreated:*"]
-    filter_prefix       = "static-gtfs/"
-  }
-}
-
 # Gold Layer S3 Bucket for Dimensional Star Schema Parquet Tables
 resource "aws_s3_bucket" "gold_bucket" {
   bucket = var.gold_bucket_name

@@ -41,3 +41,13 @@ variable "schedule_expression" {
   description = "EventBridge schedule expression for hourly Silver vehicle processing"
   default     = "cron(5 * * * ? *)"
 }
+
+variable "state_machine_arn" {
+  type        = string
+  description = "ARN of the Vehicles Step Functions state machine triggered on schedule"
+}
+
+variable "eventbridge_role_arn" {
+  type        = string
+  description = "ARN of the IAM role allowing EventBridge to start Step Functions executions"
+}
