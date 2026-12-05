@@ -187,14 +187,21 @@ def update_feed_registry(silver_bucket: str, official_feed_version: str, start_d
 def process_bronze_feed_event(event):
     """Processes only the specific feed version folder triggered by the S3 event."""
     try:
-        record = event["Records"][0]
-        raw_key = record["s3"]["object"]["key"]
+        if "s3_key" in event and event["s3_key"]:
+            raw_key = event["s3_key"]
+        elif "Records" in event:
+            raw_key = event["Records"][0]["s3"]["object"]["key"]
+        elif "detail" in event:
+            raw_key = event["detail"]["object"]["key"]
+        else:
+            raise ValueError(f"Unsupported event format: {list(event.keys())}")
+        
         s3_object_key = unquote(raw_key)  # Decodes %3D back to =
         
         path_parts = s3_object_key.split("/")
         if len(path_parts) < 3:
             print(f"Key format unexpected: {s3_object_key}. Skipping.")
-            return {"statusCode": 200, "body": "Skipped invalid key format."}
+            return {"statusCode": 200, "processed": False, "body": "Skipped invalid key format."}
             
         folder_path = f"{path_parts[0]}/{path_parts[1]}/"
         print(f"Triggered by file: {s3_object_key} -> Targeting folder: {folder_path}")
@@ -203,7 +210,7 @@ def process_bronze_feed_event(event):
         response = s3_client.list_objects_v2(Bucket=BRONZE_BUCKET_NAME, Prefix=folder_path)
         if "Contents" not in response:
             print(f"No files found under {folder_path}")
-            return {"statusCode": 200, "body": "No files found."}
+            return {"statusCode": 200, "processed": False, "body": "No files found."}
 
         found_files = {obj["Key"].split("/")[-1] for obj in response["Contents"]}
 
@@ -211,7 +218,7 @@ def process_bronze_feed_event(event):
         missing_files = TARGET_FILES - found_files
         if missing_files:
             print(f"Guard Check Active: Waiting for all files in {folder_path}. Missing: {missing_files}")
-            return {"statusCode": 200, "body": f"Pending files: {missing_files}"}
+            return {"statusCode": 200, "processed": False, "body": f"Pending files: {missing_files}"}
 
         print(f"Guard Check Passed for {folder_path}. Processing feed...")
 
@@ -260,6 +267,7 @@ def process_bronze_feed_event(event):
 
         return {
             "statusCode": 200,
+            "processed": True, 
             "body": f"Successfully processed feed version {official_feed_version} to Silver."
         }
 

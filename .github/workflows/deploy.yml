@@ -14,26 +14,24 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       # Detect which containerized Lambda codebases changed in this push
       - name: Check Changed Paths
         id: filter
-        uses: dorny/paths-filter@v3
-        with:
-          filters: |
-            silver_static:
-              - 'lambdas/silver/static_gtfs/**'
-              - '!lambdas/silver/static_gtfs/*.ipynb'
-            silver_vehicles:
-              - 'lambdas/silver/vehicles/**'
-              - '!lambdas/silver/vehicles/*.ipynb'
-            gold_dbt:
-              - 'lambdas/gold/vehicle_pings/**'
-              - 'dbt_project/**'
-              - '!dbt_project/target/**'
-              - '!dbt_project/logs/**'
-              - '!dbt_project/*.txt'
+        run: |
+          BEFORE="${{ github.event.before }}"
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            CHANGED=$(git diff-tree --no-commit-id --name-only -r HEAD)
+          else
+            CHANGED=$(git diff --name-only "$BEFORE" HEAD)
+          fi
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          echo "$CHANGED" | grep -E '^lambdas/silver/static_gtfs/.*\.(py|txt|Dockerfile)$|^lambdas/silver/static_gtfs/Dockerfile$' && echo "silver_static=true" >> $GITHUB_OUTPUT || echo "silver_static=false" >> $GITHUB_OUTPUT
+          echo "$CHANGED" | grep -E '^lambdas/silver/vehicles/.*\.(py|txt|Dockerfile)$|^lambdas/silver/vehicles/Dockerfile$' && echo "silver_vehicles=true" >> $GITHUB_OUTPUT || echo "silver_vehicles=false" >> $GITHUB_OUTPUT
+          echo "$CHANGED" | grep -E '^(lambdas/gold/vehicle_pings/|dbt_project/(models|macros|seeds|snapshots|tests|dbt_project\.yml|profiles\.yml))' && echo "gold_dbt=true" >> $GITHUB_OUTPUT || echo "gold_dbt=false" >> $GITHUB_OUTPUT
 
       # Set up Python environment to build dependencies
       - name: Set up Python

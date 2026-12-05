@@ -23,7 +23,7 @@ def fetch_and_store_bronze():
     package_url = f"{base_url}/api/3/action/package_show"
     params = {"id": "surface-routes-and-schedules-for-bustime"}
 
-    # 1. Fetch dataset metadata from Toronto Open Data API first
+    # Fetch dataset metadata from Toronto Open Data API first
     print("Fetching dataset metadata from Toronto Open Data API...")
     pkg_response = requests.get(package_url, params=params)
     pkg_response.raise_for_status()
@@ -40,7 +40,7 @@ def fetch_and_store_bronze():
 
     target_prefix = f"static-gtfs/feed_version={feed_version}/"
 
-    # 2. Check S3 state: If this feed version already exists, exit early (Zero waste)
+    # Check S3 state: If this feed version already exists, exit early
     print(f"Checking if feed version {feed_version} already exists in s3://{S3_BUCKET_NAME}/{target_prefix}...")
     existing_objects = s3_client.list_objects_v2(
         Bucket=S3_BUCKET_NAME, 
@@ -52,6 +52,8 @@ def fetch_and_store_bronze():
         print(f"Feed version {feed_version} already exists in Bronze. Skipping download and processing.")
         return {
             "statusCode": 200,
+            "has_new_feed": False,
+            "feed_version": feed_version,
             "body": f"Feed version {feed_version} is already up to date."
         }
 
@@ -91,7 +93,7 @@ def fetch_and_store_bronze():
         "feed_info.txt"
     }
 
-    # 3. Read and stream files directly into versioned S3 partitions
+    # Read and stream files directly into versioned S3 partitions
     with zipfile.ZipFile(local_zip_path, "r") as z:
         for filename in z.namelist():
             base_filename = filename.split("/")[-1]
@@ -113,6 +115,9 @@ def fetch_and_store_bronze():
 
     return {
         "statusCode": 200,
+        "has_new_feed": True,
+        "feed_version": feed_version,
+        "s3_key": f"{target_prefix}feed_info.txt",
         "body": f"Successfully ingested static GTFS feed version: {feed_version}"
     }
 
