@@ -19,12 +19,15 @@ resource "aws_iam_role_policy" "static_gtfs_sfn_lambda_invoke" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = "lambda:InvokeFunction"
+      Effect = "Allow"
+      Action = "lambda:InvokeFunction"
       Resource = [
         var.bronze_static_lambda_arn,
+        "${var.bronze_static_lambda_arn}:*",
         var.silver_static_lambda_arn,
-        var.gold_dbt_lambda_arn
+        "${var.silver_static_lambda_arn}:*",
+        var.gold_dbt_lambda_arn,
+        "${var.gold_dbt_lambda_arn}:*"
       ]
     }]
   })
@@ -51,11 +54,13 @@ resource "aws_iam_role_policy" "silver_vehicles_sfn_lambda_invoke" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = "lambda:InvokeFunction"
+      Effect = "Allow"
+      Action = "lambda:InvokeFunction"
       Resource = [
         var.silver_vehicles_lambda_arn,
-        var.gold_dbt_lambda_arn
+        "${var.silver_vehicles_lambda_arn}:*",
+        var.gold_dbt_lambda_arn,
+        "${var.gold_dbt_lambda_arn}:*"
       ]
     }]
   })
