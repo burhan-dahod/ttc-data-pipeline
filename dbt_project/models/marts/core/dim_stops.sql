@@ -11,5 +11,8 @@ SELECT
     feed_version,
     valid_from,
     valid_to,
-    CASE WHEN valid_to IS NULL THEN TRUE ELSE FALSE END AS is_current
+    CASE
+        WHEN feed_version = MAX(feed_version) OVER () THEN TRUE
+        ELSE FALSE
+    END AS is_current
 FROM {{ ref('stg_silver__stops') }}
