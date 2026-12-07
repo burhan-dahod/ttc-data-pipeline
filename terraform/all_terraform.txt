@@ -89,6 +89,15 @@ module "orchestration" {
   gold_dbt_lambda_arn          = module.gold_dbt.lambda_function_arn
 }
 
+module "grafana_ec2" {
+  source                    = "./modules/grafana_ec2"
+  aws_region                = var.aws_region
+  gold_bucket_name          = module.storage.gold_bucket_name
+  gold_bucket_arn           = module.storage.gold_bucket_arn
+  glue_gold_database_name   = var.glue_gold_database_name
+  glue_silver_database_name = var.glue_silver_database_name
+}
+
 === modules\bronze_static_gtfs_ingest\main.tf ===
 # Provision Lambda Function
 resource "aws_lambda_function" "static_ingest" {
@@ -483,177 +492,231 @@ variable "enable_schedule" {
   default     = false
 }
 
-=== modules\orchestration\definitions\static_gtfs.asl.json ===
-{
-  "Comment": "A description of my state machine",
-  "StartAt": "RunBronzeStaticIngest",
-  "States": {
-    "RunBronzeStaticIngest": {
-      "Type": "Task",
-      "Resource": "arn:aws:states:::lambda:invoke",
-      "Output": "{% {\n  \"input\": $states.input,\n  \"bronzeResult\": $states.result.Payload\n} %}",
-      "Arguments": {
-        "Payload": "{% $states.input %}",
-        "FunctionName": "arn:aws:lambda:us-east-2:951928130946:function:ttc-bronze-static-gtfs-ingest-lambda:$LATEST"
-      },
-      "Retry": [
-        {
-          "ErrorEquals": [
-            "Lambda.ServiceException",
-            "Lambda.AWSLambdaException",
-            "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
-          ],
-          "IntervalSeconds": 1,
-          "MaxAttempts": 3,
-          "BackoffRate": 2,
-          "JitterStrategy": "FULL"
-        }
-      ],
-      "Next": "CheckNewFeed"
-    },
-    "CheckNewFeed": {
-      "Type": "Choice",
-      "Choices": [
-        {
-          "Next": "RunSilverStaticGTFS",
-          "Condition": "{% $states.input.bronzeResult.has_new_feed = true %}"
-        }
-      ],
-      "Default": "NoNewFeedSucceed"
-    },
-    "RunSilverStaticGTFS": {
-      "Type": "Task",
-      "Resource": "arn:aws:states:::lambda:invoke",
-      "Output": "{% {\n  \"input\": $states.input,\n  \"silverResult\": $states.result.Payload\n} %}",
-      "Arguments": {
-        "Payload": {
-          "s3_key": "{% $states.input.bronzeResult.s3_key %}"
-        },
-        "FunctionName": "arn:aws:lambda:us-east-2:951928130946:function:ttc-silver-static-gtfs-lambda:$LATEST"
-      },
-      "Retry": [
-        {
-          "ErrorEquals": [
-            "Lambda.ServiceException",
-            "Lambda.AWSLambdaException",
-            "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
-          ],
-          "IntervalSeconds": 1,
-          "MaxAttempts": 3,
-          "BackoffRate": 2,
-          "JitterStrategy": "FULL"
-        }
-      ],
-      "Next": "CheckSilverProcessed"
-    },
-    "CheckSilverProcessed": {
-      "Type": "Choice",
-      "Choices": [
-        {
-          "Next": "RunGoldStaticDimensions",
-          "Condition": "{% $states.input.silverResult.processed = true %}"
-        }
-      ],
-      "Default": "SkipGoldNotProcessed"
-    },
-    "RunGoldStaticDimensions": {
-      "Type": "Task",
-      "Resource": "arn:aws:states:::lambda:invoke",
-      "Output": "{% $states.result.Payload %}",
-      "Arguments": {
-        "Payload": {
-          "command": "build",
-          "select": "+dim_routes +dim_stops"
-        },
-        "FunctionName": "arn:aws:lambda:us-east-2:951928130946:function:ttc-gold-dbt-lambda:$LATEST"
-      },
-      "Retry": [
-        {
-          "ErrorEquals": [
-            "Lambda.ServiceException",
-            "Lambda.AWSLambdaException",
-            "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
-          ],
-          "IntervalSeconds": 1,
-          "MaxAttempts": 3,
-          "BackoffRate": 2,
-          "JitterStrategy": "FULL"
-        }
-      ],
-      "End": true
-    },
-    "SkipGoldNotProcessed": {
-      "Type": "Succeed"
-    },
-    "NoNewFeedSucceed": {
-      "Type": "Succeed"
-    }
-  },
-  "QueryLanguage": "JSONata",
-  "TimeoutSeconds": 900
+=== modules\grafana_ec2\main.tf ===
+data "aws_caller_identity" "current" {}
+
+data "aws_ami" "al2023_arm64" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["al2023-ami-2023.*-arm64"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
 }
 
-=== modules\orchestration\definitions\vehicles.asl.json ===
-{
-  "Comment": "A description of my state machine",
-  "StartAt": "RunSilverVehicles",
-  "States": {
-    "RunSilverVehicles": {
-      "Type": "Task",
-      "Resource": "arn:aws:states:::lambda:invoke",
-      "Output": "{% $states.result.Payload %}",
-      "Arguments": {
-        "Payload": "{% $states.input %}",
-        "FunctionName": "arn:aws:lambda:us-east-2:951928130946:function:ttc-silver-vehicles-lambda:$LATEST"
+resource "aws_iam_role" "grafana_ec2_role" {
+  name = "ttc-grafana-ec2-readonly-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "ec2.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+
+
+resource "aws_iam_role_policy" "grafana_athena_readonly" {
+  name = "ttc-grafana-athena-readonly-policy"
+  role = aws_iam_role.grafana_ec2_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "AthenaQueryExecution"
+        Effect = "Allow"
+        Action = [
+          "athena:StartQueryExecution",
+          "athena:StopQueryExecution",
+          "athena:GetQueryExecution",
+          "athena:GetQueryResults",
+          "athena:GetWorkGroup",
+          "athena:ListWorkGroups"
+        ]
+        Resource = "*"
       },
-      "Retry": [
-        {
-          "ErrorEquals": [
-            "Lambda.ServiceException",
-            "Lambda.AWSLambdaException",
-            "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
-          ],
-          "IntervalSeconds": 1,
-          "MaxAttempts": 3,
-          "BackoffRate": 2,
-          "JitterStrategy": "FULL"
-        }
-      ],
-      "Next": "RunGoldVehiclesMarts"
-    },
-    "RunGoldVehiclesMarts": {
-      "Type": "Task",
-      "Resource": "arn:aws:states:::lambda:invoke",
-      "Output": "{% $states.result.Payload %}",
-      "Arguments": {
-        "Payload": {
-          "command": "build",
-          "select": "stg_silver__vehicles dim_vehicles fct_vehicle_pings"
-        },
-        "FunctionName": "arn:aws:lambda:us-east-2:951928130946:function:ttc-gold-dbt-lambda:$LATEST"
+      {
+        Sid    = "GlueCatalogReadOnly"
+        Effect = "Allow"
+        Action = [
+          "glue:GetDatabase",
+          "glue:GetDatabases",
+          "glue:GetTable",
+          "glue:GetTables",
+          "glue:GetTableVersion",
+          "glue:GetTableVersions",
+          "glue:GetPartition",
+          "glue:GetPartitions",
+          "glue:BatchGetPartition"
+        ]
+        Resource = [
+          "arn:aws:glue:${var.aws_region}:${data.aws_caller_identity.current.account_id}:catalog",
+          "arn:aws:glue:${var.aws_region}:${data.aws_caller_identity.current.account_id}:database/${var.glue_gold_database_name}",
+          "arn:aws:glue:${var.aws_region}:${data.aws_caller_identity.current.account_id}:table/${var.glue_gold_database_name}/*",
+          "arn:aws:glue:${var.aws_region}:${data.aws_caller_identity.current.account_id}:database/${var.glue_silver_database_name}",
+          "arn:aws:glue:${var.aws_region}:${data.aws_caller_identity.current.account_id}:table/${var.glue_silver_database_name}/*"
+        ]
       },
-      "Retry": [
-        {
-          "ErrorEquals": [
-            "Lambda.ServiceException",
-            "Lambda.AWSLambdaException",
-            "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
-          ],
-          "IntervalSeconds": 1,
-          "MaxAttempts": 3,
-          "BackoffRate": 2,
-          "JitterStrategy": "FULL"
-        }
-      ],
-      "End": true
-    }
-  },
-  "QueryLanguage": "JSONata"
+      {
+        Sid    = "S3GoldReadData"
+        Effect = "Allow"
+        Action = [
+          "s3:GetObject",
+          "s3:ListBucket",
+          "s3:GetBucketLocation"
+        ]
+        Resource = [
+          var.gold_bucket_arn,
+          "${var.gold_bucket_arn}/*"
+        ]
+      },
+      {
+        Sid    = "S3AthenaStagingWrite"
+        Effect = "Allow"
+        Action = [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:DeleteObject"
+        ]
+        Resource = [
+          "${var.gold_bucket_arn}/athena-staging/*"
+        ]
+      }
+    ]
+  })
+}
+
+resource "aws_iam_instance_profile" "grafana_ec2_profile" {
+  name = "ttc-grafana-ec2-profile"
+  role = aws_iam_role.grafana_ec2_role.name
+}
+
+resource "aws_security_group" "grafana_sg" {
+  name        = "ttc-grafana-ec2-sg"
+  description = "Allow HTTP/3000 access to Grafana and SSH access"
+
+  ingress {
+    description = "Grafana web UI"
+    from_port   = 3000
+    to_port     = 3000
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "SSH access"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.allowed_ssh_cidr]
+  }
+
+  egress {
+    description = "Allow all outbound traffic"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Project = "TTC-Data-Pipeline"
+    Service = "Grafana"
+  }
+}
+
+resource "aws_instance" "grafana" {
+  ami                    = data.aws_ami.al2023_arm64.id
+  instance_type          = "t4g.micro"
+  iam_instance_profile   = aws_iam_instance_profile.grafana_ec2_profile.name
+  vpc_security_group_ids = [aws_security_group.grafana_sg.id]
+
+  user_data = <<-EOF
+              #!/bin/bash
+              set -euxo pipefail
+              dnf update -y
+              dnf install -y docker
+              systemctl enable --now docker
+              docker volume create grafana-storage || true
+              docker run -d --restart unless-stopped \
+                --name grafana \
+                -p 3000:3000 \
+                -v grafana-storage:/var/lib/grafana \
+                -e GF_AUTH_ANONYMOUS_ENABLED=true \
+                -e GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer \
+                -e GF_AUTH_ANONYMOUS_ORG_NAME="Main Org" \
+                -e GF_AUTH_DISABLE_LOGIN_FORM=true \
+                -e GF_SECURITY_VIEWERS_CAN_EDIT=false \
+                -e GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS="grafana-athena-datasource" \
+                grafana/grafana
+              EOF
+
+  tags = {
+    Name    = "ttc-grafana-ec2"
+    Project = "TTC-Data-Pipeline"
+    Service = "Grafana"
+  }
+}
+
+=== modules\grafana_ec2\outputs.tf ===
+output "grafana_public_ip" {
+  value       = aws_instance.grafana.public_ip
+  description = "Public IPv4 address of the Grafana EC2 instance"
+}
+
+output "grafana_url" {
+  value       = "http://${aws_instance.grafana.public_ip}:3000"
+  description = "Public URL for the Grafana web UI"
+}
+
+output "grafana_iam_role_arn" {
+  value       = aws_iam_role.grafana_ec2_role.arn
+  description = "ARN of the IAM role attached to the Grafana EC2 instance"
+}
+
+=== modules\grafana_ec2\variables.tf ===
+variable "aws_region" {
+  type        = string
+  description = "AWS region for EC2, IAM, Athena, Glue, and S3"
+  default     = "us-east-2"
+}
+
+variable "gold_bucket_name" {
+  type        = string
+  description = "Name of the Gold S3 bucket containing Gold data and athena-staging/"
+}
+
+variable "gold_bucket_arn" {
+  type        = string
+  description = "ARN of the Gold S3 bucket"
+}
+
+variable "glue_gold_database_name" {
+  type        = string
+  description = "Glue database name for Gold tables"
+  default     = "ttc_gold_db"
+}
+
+variable "glue_silver_database_name" {
+  type        = string
+  description = "Glue database name for Silver tables"
+  default     = "ttc_silver_db"
+}
+
+variable "allowed_ssh_cidr" {
+  type        = string
+  description = "CIDR block allowed to SSH to the Grafana EC2 instance (e.g. your IP/32)"
+  default     = "0.0.0.0/0"
 }
 
 === modules\orchestration\main.tf ===
@@ -678,12 +741,15 @@ resource "aws_iam_role_policy" "static_gtfs_sfn_lambda_invoke" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = "lambda:InvokeFunction"
+      Effect = "Allow"
+      Action = "lambda:InvokeFunction"
       Resource = [
         var.bronze_static_lambda_arn,
+        "${var.bronze_static_lambda_arn}:*",
         var.silver_static_lambda_arn,
-        var.gold_dbt_lambda_arn
+        "${var.silver_static_lambda_arn}:*",
+        var.gold_dbt_lambda_arn,
+        "${var.gold_dbt_lambda_arn}:*"
       ]
     }]
   })
@@ -710,11 +776,13 @@ resource "aws_iam_role_policy" "silver_vehicles_sfn_lambda_invoke" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = "lambda:InvokeFunction"
+      Effect = "Allow"
+      Action = "lambda:InvokeFunction"
       Resource = [
         var.silver_vehicles_lambda_arn,
-        var.gold_dbt_lambda_arn
+        "${var.silver_vehicles_lambda_arn}:*",
+        var.gold_dbt_lambda_arn,
+        "${var.gold_dbt_lambda_arn}:*"
       ]
     }]
   })
@@ -1584,6 +1652,16 @@ output "gold_lambda_function_arn" {
 output "gold_ecr_repository_url" {
   value       = module.gold_dbt.ecr_repository_url
   description = "ECR repository URL for the Gold dbt Docker image"
+}
+
+output "grafana_public_ip" {
+  value       = module.grafana_ec2.grafana_public_ip
+  description = "Public IPv4 address of the Grafana EC2 instance"
+}
+
+output "grafana_url" {
+  value       = module.grafana_ec2.grafana_url
+  description = "Public URL for the Grafana web UI"
 }
 
 === variables.tf ===

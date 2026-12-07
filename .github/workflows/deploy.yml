@@ -151,6 +151,7 @@ jobs:
           TF_VAR_glue_silver_database_name: "ttc_silver_db"
           TF_VAR_glue_gold_database_name: "ttc_gold_db"
           TF_VAR_lambda_role_arn: "arn:aws:iam::951928130946:role/ttc-lambda-bronze-execution-role"
+          TF_VAR_allowed_ssh_cidr: "${{ secrets.GRAFANA_SSH_CIDR }}"
           TF_VAR_silver_static_image_tag: ${{ steps.filter.outputs.silver_static == 'true' && github.sha || 'latest' }}
           TF_VAR_silver_vehicles_image_tag: ${{ steps.filter.outputs.silver_vehicles == 'true' && github.sha || 'latest' }}
           TF_VAR_gold_image_tag: ${{ steps.filter.outputs.gold_dbt == 'true' && github.sha || 'latest' }}

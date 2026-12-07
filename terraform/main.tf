@@ -87,3 +87,12 @@ module "orchestration" {
   silver_vehicles_lambda_arn   = module.silver_vehicles_ingest.lambda_function_arn
   gold_dbt_lambda_arn          = module.gold_dbt.lambda_function_arn
 }
+
+module "grafana_ec2" {
+  source                    = "./modules/grafana_ec2"
+  aws_region                = var.aws_region
+  gold_bucket_name          = module.storage.gold_bucket_name
+  gold_bucket_arn           = module.storage.gold_bucket_arn
+  glue_gold_database_name   = var.glue_gold_database_name
+  glue_silver_database_name = var.glue_silver_database_name
+}

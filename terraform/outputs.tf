@@ -49,3 +49,13 @@ output "gold_ecr_repository_url" {
   value       = module.gold_dbt.ecr_repository_url
   description = "ECR repository URL for the Gold dbt Docker image"
 }
+
+output "grafana_public_ip" {
+  value       = module.grafana_ec2.grafana_public_ip
+  description = "Public IPv4 address of the Grafana EC2 instance"
+}
+
+output "grafana_url" {
+  value       = module.grafana_ec2.grafana_url
+  description = "Public URL for the Grafana web UI"
+}
