@@ -159,8 +159,7 @@ resource "aws_instance" "grafana" {
                 -v grafana-storage:/var/lib/grafana \
                 -e GF_AUTH_ANONYMOUS_ENABLED=true \
                 -e GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer \
-                -e GF_AUTH_ANONYMOUS_ORG_NAME="Main Org" \
-                -e GF_AUTH_DISABLE_LOGIN_FORM=true \
+                -e GF_AUTH_ANONYMOUS_ORG_NAME="Main Org." \
                 -e GF_SECURITY_VIEWERS_CAN_EDIT=false \
                 -e GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS="grafana-athena-datasource" \
                 grafana/grafana

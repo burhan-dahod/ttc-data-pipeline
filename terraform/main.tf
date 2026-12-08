@@ -95,4 +95,5 @@ module "grafana_ec2" {
   gold_bucket_arn           = module.storage.gold_bucket_arn
   glue_gold_database_name   = var.glue_gold_database_name
   glue_silver_database_name = var.glue_silver_database_name
+  allowed_ssh_cidr          = var.allowed_ssh_cidr
 }

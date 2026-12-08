@@ -59,3 +59,9 @@ variable "gold_image_tag" {
   description = "Docker image tag for the Gold dbt Lambda container"
   default     = "latest"
 }
+
+variable "allowed_ssh_cidr" {
+  type        = string
+  description = "CIDR block allowed to SSH to the Grafana EC2 instance (e.g. your IP/32)"
+  default     = "0.0.0.0/0"
+}
