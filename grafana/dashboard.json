@@ -1,0 +1,1212 @@
+{
+  "apiVersion": "dashboard.grafana.app/v2",
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "adr65th"
+  },
+  "spec": {
+    "annotations": [
+      {
+        "kind": "AnnotationQuery",
+        "spec": {
+          "builtIn": true,
+          "enable": true,
+          "hide": true,
+          "iconColor": "rgba(0, 211, 255, 1)",
+          "name": "Annotations & Alerts",
+          "query": {
+            "datasource": {
+              "name": "-- Grafana --"
+            },
+            "group": "grafana",
+            "kind": "DataQuery",
+            "spec": {},
+            "version": "v0"
+          }
+        }
+      }
+    ],
+    "cursorSync": "Off",
+    "editable": true,
+    "elements": {
+      "panel-1": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "dg6fqu12jzkzkf"
+                      },
+                      "group": "grafana-athena-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "connectionArgs": {
+                          "catalog": "__default",
+                          "database": "__default",
+                          "region": "__default",
+                          "resultReuseEnabled": false,
+                          "resultReuseMaxAgeInMinutes": 60
+                        },
+                        "format": 0,
+                        "rawSQL": "WITH route_filter AS (\r\n    SELECT TRIM(SPLIT_PART(val, ' - ', 1)) AS route_code\r\n    FROM UNNEST(SPLIT('${route:raw}', ',')) AS t(val)\r\n),\r\nmode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n)\r\nSELECT\r\n    DATE_TRUNC('hour', f.ping_timestamp_toronto) AS time,\r\n    COUNT(DISTINCT f.vehicle_id) AS active_vehicles\r\nFROM ttc_gold_db.fct_vehicle_pings f\r\nLEFT JOIN ttc_gold_db.dim_routes r\r\n    ON f.route_id = r.route_id\r\n   AND f.feed_version = r.feed_version\r\n   AND r.is_current = TRUE\r\nWHERE f.ping_date >= CURRENT_DATE - INTERVAL '1' DAY\r\n  AND (\r\n      '${transit_mode:raw}' = 'ALL'\r\n      OR COALESCE(r.transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n  )\r\n  AND (\r\n      '${route:raw}' = 'ALL'\r\n      OR CAST(f.route_id AS VARCHAR) IN (SELECT route_code FROM route_filter)\r\n  )\r\nGROUP BY 1\r\nORDER BY 1 DESC\r\nLIMIT 1"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "",
+          "id": 1,
+          "links": [],
+          "title": "Active Vehicle Counts (Current)",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "#da291c",
+                        "value": 0
+                      },
+                      {
+                        "color": "#f3f4f6",
+                        "value": 0
+                      }
+                    ]
+                  }
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "/^active_vehicles$/",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value",
+                "wideLayout": true
+              }
+            },
+            "version": "13.3.2"
+          }
+        }
+      },
+      "panel-2": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "dg6fqu12jzkzkf"
+                      },
+                      "group": "grafana-athena-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "connectionArgs": {
+                          "catalog": "__default",
+                          "database": "__default",
+                          "region": "__default",
+                          "resultReuseEnabled": false,
+                          "resultReuseMaxAgeInMinutes": 60
+                        },
+                        "format": 0,
+                        "rawSQL": "WITH route_filter AS (\r\n    SELECT TRIM(SPLIT_PART(val, ' - ', 1)) AS route_code\r\n    FROM UNNEST(SPLIT('${route:raw}', ',')) AS t(val)\r\n),\r\nmode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n)\r\nSELECT\r\n    ROUND(AVG(f.calculated_speed_kmh), 1) AS avg_moving_speed_kmh\r\nFROM ttc_gold_db.fct_vehicle_pings f\r\nLEFT JOIN ttc_gold_db.dim_routes r\r\n    ON f.route_id = r.route_id\r\n   AND f.feed_version = r.feed_version\r\n   AND r.is_current = TRUE\r\nWHERE f.ping_date >= CAST(FROM_UNIXTIME($__from / 1000) AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '1' DAY\r\n  AND f.ping_date <= CAST(FROM_UNIXTIME($__to / 1000) AT TIME ZONE 'America/Toronto' AS DATE) + INTERVAL '1' DAY\r\n  AND f.ping_timestamp_utc >= FROM_UNIXTIME($__from / 1000)\r\n  AND f.ping_timestamp_utc <= FROM_UNIXTIME($__to / 1000)\r\n  AND f.calculated_speed_kmh > 0\r\n  AND (\r\n      '${transit_mode:raw}' = 'ALL'\r\n      OR COALESCE(r.transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n  )\r\n  AND (\r\n      '${route:raw}' = 'ALL'\r\n      OR CAST(f.route_id AS VARCHAR) IN (SELECT route_code FROM route_filter)\r\n  )"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "",
+          "id": 2,
+          "links": [],
+          "title": "Avg Moving Speed",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 2,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "#da291c",
+                        "value": 0
+                      },
+                      {
+                        "color": "#f3f4f6",
+                        "value": 10
+                      }
+                    ]
+                  },
+                  "unit": "velocitykmh"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value",
+                "wideLayout": true
+              }
+            },
+            "version": "13.3.2"
+          }
+        }
+      },
+      "panel-3": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "dg6fqu12jzkzkf"
+                      },
+                      "group": "grafana-athena-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "connectionArgs": {
+                          "catalog": "__default",
+                          "database": "__default",
+                          "region": "__default",
+                          "resultReuseEnabled": false,
+                          "resultReuseMaxAgeInMinutes": 60
+                        },
+                        "format": 0,
+                        "rawSQL": "WITH route_filter AS (\r\n    SELECT TRIM(SPLIT_PART(val, ' - ', 1)) AS route_code\r\n    FROM UNNEST(SPLIT('${route:raw}', ',')) AS t(val)\r\n),\r\nmode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n)\r\nSELECT\r\n    ROUND(\r\n        100.0 * AVG(CASE WHEN f.is_stationary THEN 1.0 ELSE 0.0 END),\r\n        1\r\n    ) AS stationary_share_pct\r\nFROM ttc_gold_db.fct_vehicle_pings f\r\nLEFT JOIN ttc_gold_db.dim_routes r\r\n    ON f.route_id = r.route_id\r\n   AND f.feed_version = r.feed_version\r\n   AND r.is_current = TRUE\r\nWHERE f.ping_date >= CAST(FROM_UNIXTIME($__from / 1000) AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '1' DAY\r\n  AND f.ping_date <= CAST(FROM_UNIXTIME($__to / 1000) AT TIME ZONE 'America/Toronto' AS DATE) + INTERVAL '1' DAY\r\n  AND f.ping_timestamp_utc >= FROM_UNIXTIME($__from / 1000)\r\n  AND f.ping_timestamp_utc <= FROM_UNIXTIME($__to / 1000)\r\n  AND (\r\n      '${transit_mode:raw}' = 'ALL'\r\n      OR COALESCE(r.transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n  )\r\n  AND (\r\n      '${route:raw}' = 'ALL'\r\n      OR CAST(f.route_id AS VARCHAR) IN (SELECT route_code FROM route_filter)\r\n  )"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "",
+          "id": 3,
+          "links": [],
+          "title": "Stationary Vehicle %",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 2,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "#f3f4f6",
+                        "value": 0
+                      },
+                      {
+                        "color": "#f59e0b",
+                        "value": 35
+                      },
+                      {
+                        "color": "#da291c",
+                        "value": 55
+                      }
+                    ]
+                  },
+                  "unit": "percent"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value",
+                "wideLayout": true
+              }
+            },
+            "version": "13.3.2"
+          }
+        }
+      },
+      "panel-4": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "dg6fqu12jzkzkf"
+                      },
+                      "group": "grafana-athena-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "connectionArgs": {
+                          "catalog": "__default",
+                          "database": "__default",
+                          "region": "__default",
+                          "resultReuseEnabled": false,
+                          "resultReuseMaxAgeInMinutes": 60
+                        },
+                        "format": 0,
+                        "rawSQL": "WITH route_filter AS (\r\n    SELECT TRIM(SPLIT_PART(val, ' - ', 1)) AS route_code\r\n    FROM UNNEST(SPLIT('${route:raw}', ',')) AS t(val)\r\n),\r\nmode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n)\r\nSELECT\r\n    COUNT(*) AS pings_ingested\r\nFROM ttc_gold_db.fct_vehicle_pings f\r\nLEFT JOIN ttc_gold_db.dim_routes r\r\n    ON f.route_id = r.route_id\r\n   AND f.feed_version = r.feed_version\r\n   AND r.is_current = TRUE\r\nWHERE f.ping_date >= CAST(FROM_UNIXTIME($__from / 1000) AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '1' DAY\r\n  AND f.ping_date <= CAST(FROM_UNIXTIME($__to / 1000) AT TIME ZONE 'America/Toronto' AS DATE) + INTERVAL '1' DAY\r\n  AND f.ping_timestamp_utc >= FROM_UNIXTIME($__from / 1000)\r\n  AND f.ping_timestamp_utc <= FROM_UNIXTIME($__to / 1000)\r\n  AND (\r\n      '${transit_mode:raw}' = 'ALL'\r\n      OR COALESCE(r.transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n  )\r\n  AND (\r\n      '${route:raw}' = 'ALL'\r\n      OR CAST(f.route_id AS VARCHAR) IN (SELECT route_code FROM route_filter)\r\n  )"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "",
+          "id": 4,
+          "links": [],
+          "title": "Pings Ingested",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 2,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "#da291c",
+                        "value": 0
+                      },
+                      {
+                        "color": "#f3f4f6",
+                        "value": 1
+                      }
+                    ]
+                  },
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value",
+                "wideLayout": true
+              }
+            },
+            "version": "13.3.2"
+          }
+        }
+      },
+      "panel-5": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "dg6fqu12jzkzkf"
+                      },
+                      "group": "grafana-athena-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "connectionArgs": {
+                          "catalog": "__default",
+                          "database": "__default",
+                          "region": "__default",
+                          "resultReuseEnabled": false,
+                          "resultReuseMaxAgeInMinutes": 60
+                        },
+                        "format": 0,
+                        "rawSQL": "WITH route_filter AS (\r\n    SELECT TRIM(SPLIT_PART(val, ' - ', 1)) AS route_code\r\n    FROM UNNEST(SPLIT('${route:raw}', ',')) AS t(val)\r\n),\r\nmode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n),\r\nbucketed AS (\r\n    SELECT\r\n        -- 15-minute bucket anchored to epoch seconds (900s = 15m)\r\n        FROM_UNIXTIME(\r\n            FLOOR(TO_UNIXTIME(f.ping_timestamp_utc) / 900) * 900\r\n        ) AS time,\r\n        f.vehicle_id,\r\n        f.ping_sk\r\n    FROM ttc_gold_db.fct_vehicle_pings f\r\n    LEFT JOIN ttc_gold_db.dim_routes r\r\n        ON f.route_id = r.route_id\r\n       AND f.feed_version = r.feed_version\r\n       AND r.is_current = TRUE\r\n    WHERE f.ping_date >= CAST(FROM_UNIXTIME($__from / 1000) AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '1' DAY\r\n      AND f.ping_date <= CAST(FROM_UNIXTIME($__to / 1000) AT TIME ZONE 'America/Toronto' AS DATE) + INTERVAL '1' DAY\r\n      AND f.ping_timestamp_utc >= FROM_UNIXTIME($__from / 1000)\r\n      AND f.ping_timestamp_utc <= FROM_UNIXTIME($__to / 1000)\r\n      AND (\r\n          '${transit_mode:raw}' = 'ALL'\r\n          OR COALESCE(r.transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n      )\r\n      AND (\r\n          '${route:raw}' = 'ALL'\r\n          OR CAST(f.route_id AS VARCHAR) IN (SELECT route_code FROM route_filter)\r\n      )\r\n)\r\nSELECT\r\n    time,\r\n    COUNT(DISTINCT vehicle_id) AS \"Active Vehicles\"\r\nFROM bucketed\r\nGROUP BY 1\r\nORDER BY 1 ASC"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "",
+          "id": 5,
+          "links": [],
+          "title": "Fleet Activity Over Time",
+          "vizConfig": {
+            "group": "timeseries",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "fixedColor": "#f3f4f6",
+                    "mode": "fixed",
+                    "seriesBy": "last"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisGridShow": false,
+                    "axisLabel": "Active Vehicles",
+                    "axisPlacement": "left",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 15,
+                    "gradientMode": "opacity",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "smooth",
+                    "lineStyle": {
+                      "fill": "solid"
+                    },
+                    "lineWidth": 2,
+                    "pointSize": 4,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": true,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  },
+                  "decimals": 0,
+                  "fieldMinMax": false,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": []
+              },
+              "options": {
+                "legend": {
+                  "calcs": [
+                    "lastNotNull",
+                    "min",
+                    "max"
+                  ],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              }
+            },
+            "version": "13.3.2"
+          }
+        }
+      },
+      "panel-6": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "dg6fqu12jzkzkf"
+                      },
+                      "group": "grafana-athena-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "connectionArgs": {
+                          "catalog": "__default",
+                          "database": "__default",
+                          "region": "__default",
+                          "resultReuseEnabled": false,
+                          "resultReuseMaxAgeInMinutes": 60
+                        },
+                        "format": 1,
+                        "rawSQL": "WITH mode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n)\r\nSELECT\r\n    CONCAT(\r\n        CAST(f.route_id AS VARCHAR),\r\n        ' - ',\r\n        COALESCE(MAX(r.route_long_name), 'Unknown')\r\n    ) AS route,\r\n    COUNT(DISTINCT f.vehicle_id) AS active_vehicles,\r\n    COALESCE(MAX(r.transit_mode), 'Other') AS transit_mode\r\nFROM ttc_gold_db.fct_vehicle_pings f\r\nLEFT JOIN ttc_gold_db.dim_routes r\r\n    ON f.route_id = r.route_id\r\n   AND f.feed_version = r.feed_version\r\n   AND r.is_current = TRUE\r\nWHERE f.ping_date >= CAST(FROM_UNIXTIME($__from / 1000) AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '1' DAY\r\n  AND f.ping_date <= CAST(FROM_UNIXTIME($__to / 1000) AT TIME ZONE 'America/Toronto' AS DATE) + INTERVAL '1' DAY\r\n  AND f.ping_timestamp_utc >= FROM_UNIXTIME($__from / 1000)\r\n  AND f.ping_timestamp_utc <= FROM_UNIXTIME($__to / 1000)\r\n  AND f.route_id IS NOT NULL\r\n  AND (\r\n      '${transit_mode:raw}' = 'ALL'\r\n      OR COALESCE(r.transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n  )\r\nGROUP BY f.route_id\r\nORDER BY active_vehicles DESC\r\nLIMIT 10"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "",
+          "id": 6,
+          "links": [],
+          "title": "Top 10 Busiest Routes by Active Vehicles",
+          "vizConfig": {
+            "group": "barchart",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "fixedColor": "#da291c",
+                    "mode": "fixed"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisGridShow": false,
+                    "axisLabel": "Active Vehicles",
+                    "axisPlacement": "auto",
+                    "fillOpacity": 80,
+                    "gradientMode": "opacity",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "lineWidth": 1,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  },
+                  "decimals": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      },
+                      {
+                        "color": "red",
+                        "value": 80
+                      }
+                    ]
+                  }
+                },
+                "overrides": []
+              },
+              "options": {
+                "barRadius": 0,
+                "barWidth": 0.7,
+                "fullHighlight": false,
+                "groupWidth": 0.7,
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false
+                },
+                "orientation": "horizontal",
+                "showValue": "always",
+                "stacking": "none",
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "single",
+                  "sort": "none"
+                },
+                "xTickLabelRotation": 0,
+                "xTickLabelSpacing": 0
+              }
+            },
+            "version": "13.3.2"
+          }
+        }
+      },
+      "panel-7": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "dg6fqu12jzkzkf"
+                      },
+                      "group": "grafana-athena-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "connectionArgs": {
+                          "catalog": "__default",
+                          "database": "__default",
+                          "region": "__default",
+                          "resultReuseEnabled": false,
+                          "resultReuseMaxAgeInMinutes": 60
+                        },
+                        "format": 1,
+                        "rawSQL": "WITH route_filter AS (\r\n    SELECT TRIM(SPLIT_PART(val, ' - ', 1)) AS route_code\r\n    FROM UNNEST(SPLIT('${route:raw}', ',')) AS t(val)\r\n),\r\nmode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n),\r\nranked_vehicles AS (\r\n    SELECT\r\n        f.vehicle_id,\r\n        f.route_id,\r\n        COALESCE(r.transit_mode, 'Unknown') AS transit_mode,\r\n        COALESCE(r.route_short_name, CAST(f.route_id AS VARCHAR)) AS route_label,\r\n        f.latitude,\r\n        f.longitude,\r\n        f.calculated_speed_kmh,\r\n        f.is_stationary,\r\n        f.ping_timestamp_toronto,\r\n        ROW_NUMBER() OVER (\r\n            PARTITION BY f.vehicle_id\r\n            ORDER BY f.ping_timestamp_utc DESC\r\n        ) AS rn\r\n    FROM ttc_gold_db.fct_vehicle_pings f\r\n    LEFT JOIN ttc_gold_db.dim_routes r\r\n        ON f.route_id = r.route_id\r\n       AND f.feed_version = r.feed_version\r\n       AND r.is_current = TRUE\r\n    WHERE f.ping_date >= CAST(FROM_UNIXTIME($__from / 1000) AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '1' DAY\r\n      AND f.ping_date <= CAST(FROM_UNIXTIME($__to / 1000) AT TIME ZONE 'America/Toronto' AS DATE) + INTERVAL '1' DAY\r\n      AND f.ping_timestamp_utc >= FROM_UNIXTIME($__from / 1000)\r\n      AND f.ping_timestamp_utc <= FROM_UNIXTIME($__to / 1000)\r\n      AND f.latitude IS NOT NULL\r\n      AND f.longitude IS NOT NULL\r\n      AND (\r\n          '${transit_mode:raw}' = 'ALL'\r\n          OR COALESCE(r.transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n      )\r\n      AND (\r\n          '${route:raw}' = 'ALL'\r\n          OR CAST(f.route_id AS VARCHAR) IN (SELECT route_code FROM route_filter)\r\n      )\r\n)\r\nSELECT\r\n    vehicle_id,\r\n    route_id,\r\n    route_label,\r\n    transit_mode,\r\n    latitude,\r\n    longitude,\r\n    calculated_speed_kmh,\r\n    is_stationary,\r\n    ping_timestamp_toronto\r\nFROM ranked_vehicles\r\nWHERE rn = 1"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "",
+          "id": 7,
+          "links": [],
+          "title": "Live TTC Fleet Footprint",
+          "vizConfig": {
+            "group": "geomap",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "custom": {
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    }
+                  },
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "#da291c",
+                        "value": 0
+                      },
+                      {
+                        "color": "#f59e0b",
+                        "value": 15
+                      },
+                      {
+                        "color": "#10b981",
+                        "value": 30
+                      }
+                    ]
+                  }
+                },
+                "overrides": []
+              },
+              "options": {
+                "basemap": {
+                  "config": {
+                    "server": "streets",
+                    "showLabels": true,
+                    "theme": "auto"
+                  },
+                  "name": "Layer 0",
+                  "noRepeat": false,
+                  "type": "default"
+                },
+                "controls": {
+                  "mouseWheelZoom": true,
+                  "showAttribution": true,
+                  "showDebug": false,
+                  "showMeasure": false,
+                  "showScale": false,
+                  "showZoom": true
+                },
+                "layers": [
+                  {
+                    "config": {
+                      "showLegend": true,
+                      "style": {
+                        "color": {
+                          "field": "calculated_speed_kmh",
+                          "fixed": "dark-green"
+                        },
+                        "opacity": 0.9,
+                        "rotation": {
+                          "fixed": 0,
+                          "max": 360,
+                          "min": -360,
+                          "mode": "mod"
+                        },
+                        "size": {
+                          "fixed": 3,
+                          "max": 15,
+                          "min": 2
+                        },
+                        "symbol": {
+                          "fixed": "img/icons/marker/circle.svg",
+                          "mode": "fixed"
+                        },
+                        "symbolAlign": {
+                          "horizontal": "center",
+                          "vertical": "center"
+                        },
+                        "textConfig": {
+                          "fontSize": 12,
+                          "offsetX": 0,
+                          "offsetY": 0,
+                          "textAlign": "center",
+                          "textBaseline": "middle"
+                        }
+                      }
+                    },
+                    "name": "TTC Vehicles (km/h)",
+                    "tooltip": true,
+                    "type": "markers"
+                  }
+                ],
+                "tooltip": {
+                  "mode": "details"
+                },
+                "view": {
+                  "allLayers": true,
+                  "dashboardVariable": false,
+                  "id": "coords",
+                  "lat": 43.715,
+                  "lon": -79.385,
+                  "noRepeat": false,
+                  "zoom": 11
+                }
+              }
+            },
+            "version": "13.3.2"
+          }
+        }
+      },
+      "panel-8": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "dg6fqu12jzkzkf"
+                      },
+                      "group": "grafana-athena-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "connectionArgs": {
+                          "catalog": "__default",
+                          "database": "__default",
+                          "region": "__default",
+                          "resultReuseEnabled": false,
+                          "resultReuseMaxAgeInMinutes": 60
+                        },
+                        "format": 1,
+                        "rawSQL": "WITH route_filter AS (\r\n    SELECT TRIM(SPLIT_PART(val, ' - ', 1)) AS route_code\r\n    FROM UNNEST(SPLIT('${route:raw}', ',')) AS t(val)\r\n),\r\nmode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n),\r\nlatest_vehicles AS (\r\n    SELECT\r\n        f.vehicle_id,\r\n        f.calculated_speed_kmh,\r\n        f.is_stationary,\r\n        ROW_NUMBER() OVER (\r\n            PARTITION BY f.vehicle_id\r\n            ORDER BY f.ping_timestamp_utc DESC\r\n        ) AS rn\r\n    FROM ttc_gold_db.fct_vehicle_pings f\r\n    LEFT JOIN ttc_gold_db.dim_routes r\r\n        ON f.route_id = r.route_id\r\n       AND f.feed_version = r.feed_version\r\n       AND r.is_current = TRUE\r\n    WHERE f.ping_date >= CAST(FROM_UNIXTIME($__from / 1000) AT TIME ZONE 'America/Toronto' AS DATE) - INTERVAL '1' DAY\r\n      AND f.ping_date <= CAST(FROM_UNIXTIME($__to / 1000) AT TIME ZONE 'America/Toronto' AS DATE) + INTERVAL '1' DAY\r\n      AND f.ping_timestamp_utc >= FROM_UNIXTIME($__from / 1000)\r\n      AND f.ping_timestamp_utc <= FROM_UNIXTIME($__to / 1000)\r\n      AND (\r\n          '${transit_mode:raw}' = 'ALL'\r\n          OR COALESCE(r.transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n      )\r\n      AND (\r\n          '${route:raw}' = 'ALL'\r\n          OR CAST(f.route_id AS VARCHAR) IN (SELECT route_code FROM route_filter)\r\n      )\r\n)\r\nSELECT\r\n    CASE\r\n        WHEN is_stationary OR calculated_speed_kmh IS NULL OR calculated_speed_kmh < 15\r\n            THEN '< 15 km/h (Slow / Stopped)'\r\n        WHEN calculated_speed_kmh < 30\r\n            THEN '15 - 30 km/h (Moderate)'\r\n        ELSE '30+ km/h (Free-Flowing)'\r\n    END AS speed_band,\r\n    COUNT(*) AS active_vehicles\r\nFROM latest_vehicles\r\nWHERE rn = 1\r\nGROUP BY 1\r\nORDER BY active_vehicles DESC"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "",
+          "id": 8,
+          "links": [],
+          "title": "Service Breakdown by Speed Band",
+          "vizConfig": {
+            "group": "piechart",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "custom": {
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    }
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "< 15 km/h (Slow / Stopped)"
+                    },
+                    "properties": [
+                      {
+                        "id": "color",
+                        "value": {
+                          "fixedColor": "#da291c",
+                          "mode": "fixed"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "15 - 30 km/h (Moderate)"
+                    },
+                    "properties": [
+                      {
+                        "id": "color",
+                        "value": {
+                          "fixedColor": "#f59e0b",
+                          "mode": "fixed"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "30+ km/h (Free-Flowing)"
+                    },
+                    "properties": [
+                      {
+                        "id": "color",
+                        "value": {
+                          "fixedColor": "#10b981",
+                          "mode": "fixed"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "displayLabels": [],
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "right",
+                  "showLegend": true,
+                  "values": []
+                },
+                "pieType": "donut",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "/^active_vehicles$/",
+                  "values": true
+                },
+                "sort": "desc",
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "none"
+                }
+              }
+            },
+            "version": "13.3.2"
+          }
+        }
+      }
+    },
+    "layout": {
+      "kind": "RowsLayout",
+      "spec": {
+        "rows": [
+          {
+            "kind": "RowsLayoutRow",
+            "spec": {
+              "collapse": false,
+              "layout": {
+                "kind": "GridLayout",
+                "spec": {
+                  "items": [
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-1"
+                        },
+                        "height": 4,
+                        "width": 6,
+                        "x": 0,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-2"
+                        },
+                        "height": 4,
+                        "width": 6,
+                        "x": 6,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-3"
+                        },
+                        "height": 4,
+                        "width": 6,
+                        "x": 12,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-4"
+                        },
+                        "height": 4,
+                        "width": 6,
+                        "x": 18,
+                        "y": 0
+                      }
+                    }
+                  ]
+                }
+              },
+              "title": "Fleet & Schedule Snapshot "
+            }
+          },
+          {
+            "kind": "RowsLayoutRow",
+            "spec": {
+              "collapse": false,
+              "layout": {
+                "kind": "GridLayout",
+                "spec": {
+                  "items": [
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-5"
+                        },
+                        "height": 10,
+                        "width": 18,
+                        "x": 0,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-6"
+                        },
+                        "height": 10,
+                        "width": 6,
+                        "x": 18,
+                        "y": 0
+                      }
+                    }
+                  ]
+                }
+              },
+              "title": "Temporal Trends & Route Rankings "
+            }
+          },
+          {
+            "kind": "RowsLayoutRow",
+            "spec": {
+              "collapse": false,
+              "layout": {
+                "kind": "GridLayout",
+                "spec": {
+                  "items": [
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-7"
+                        },
+                        "height": 15,
+                        "width": 16,
+                        "x": 0,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-8"
+                        },
+                        "height": 15,
+                        "width": 8,
+                        "x": 16,
+                        "y": 0
+                      }
+                    }
+                  ]
+                }
+              },
+              "title": "Geospatial View & Service Distribution "
+            }
+          }
+        ]
+      }
+    },
+    "links": [],
+    "liveNow": false,
+    "preferences": {
+      "layout": {
+        "kind": "GridLayout",
+        "spec": {
+          "items": []
+        }
+      }
+    },
+    "preload": false,
+    "tags": [],
+    "timeSettings": {
+      "autoRefresh": "",
+      "autoRefreshIntervals": [
+        "15m",
+        "30m",
+        "1h"
+      ],
+      "fiscalYearStartMonth": 0,
+      "from": "now-30d",
+      "hideTimepicker": false,
+      "nowDelay": "1h",
+      "timezone": "America/Toronto",
+      "to": "now"
+    },
+    "title": "TTC Transit Operations & Lakehouse Analytics",
+    "variables": [
+      {
+        "kind": "QueryVariable",
+        "spec": {
+          "allValue": "ALL",
+          "allowCustomValue": true,
+          "current": {
+            "text": "All",
+            "value": [
+              "$__all"
+            ]
+          },
+          "definition": "",
+          "hide": "dontHide",
+          "includeAll": true,
+          "label": "Transit Mode",
+          "multi": true,
+          "name": "transit_mode",
+          "options": [],
+          "query": {
+            "datasource": {
+              "name": "dg6fqu12jzkzkf"
+            },
+            "group": "grafana-athena-datasource",
+            "kind": "DataQuery",
+            "spec": {
+              "connectionArgs": {
+                "catalog": "__default",
+                "database": "__default",
+                "region": "__default",
+                "resultReuseEnabled": false,
+                "resultReuseMaxAgeInMinutes": 60
+              },
+              "format": 1,
+              "rawSQL": "SELECT DISTINCT transit_mode\r\nFROM ttc_gold_db.dim_routes\r\nWHERE is_current = TRUE\r\n  AND transit_mode IS NOT NULL\r\nORDER BY 1"
+            },
+            "version": "v0"
+          },
+          "refresh": "onDashboardLoad",
+          "regex": "",
+          "regexApplyTo": "value",
+          "skipUrlSync": false,
+          "sort": "disabled"
+        }
+      },
+      {
+        "kind": "QueryVariable",
+        "spec": {
+          "allValue": "ALL",
+          "allowCustomValue": true,
+          "current": {
+            "text": [
+              "All"
+            ],
+            "value": [
+              "$__all"
+            ]
+          },
+          "definition": "",
+          "hide": "dontHide",
+          "includeAll": true,
+          "label": "Route",
+          "multi": true,
+          "name": "route",
+          "options": [],
+          "query": {
+            "datasource": {
+              "name": "dg6fqu12jzkzkf"
+            },
+            "group": "grafana-athena-datasource",
+            "kind": "DataQuery",
+            "spec": {
+              "connectionArgs": {
+                "catalog": "__default",
+                "database": "__default",
+                "region": "__default",
+                "resultReuseEnabled": false,
+                "resultReuseMaxAgeInMinutes": 60
+              },
+              "format": 1,
+              "rawSQL": "WITH mode_filter AS (\r\n    SELECT TRIM(val) AS mode_name\r\n    FROM UNNEST(SPLIT('${transit_mode:raw}', ',')) AS t(val)\r\n)\r\nSELECT DISTINCT\r\n    CAST(route_id AS VARCHAR) AS __value,\r\n    CONCAT(CAST(route_id AS VARCHAR), ' - ', route_long_name) AS __text\r\nFROM ttc_gold_db.dim_routes\r\nWHERE is_current = TRUE\r\n  AND (\r\n      '${transit_mode:raw}' = 'ALL'\r\n      OR COALESCE(transit_mode, 'Unknown') IN (SELECT mode_name FROM mode_filter)\r\n  )\r\nORDER BY 1"
+            },
+            "version": "v0"
+          },
+          "refresh": "onDashboardLoad",
+          "regex": "",
+          "regexApplyTo": "value",
+          "skipUrlSync": false,
+          "sort": "disabled"
+        }
+      }
+    ]
+  }
+}

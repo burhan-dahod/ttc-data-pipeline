@@ -604,12 +604,20 @@ resource "aws_iam_instance_profile" "grafana_ec2_profile" {
 
 resource "aws_security_group" "grafana_sg" {
   name        = "ttc-grafana-ec2-sg"
-  description = "Allow HTTP/3000 access to Grafana and SSH access"
+  description = "Allow HTTP/HTTPS and SSH access to Grafana"
 
   ingress {
-    description = "Grafana web UI"
-    from_port   = 3000
-    to_port     = 3000
+    description = "HTTP for ACME challenge and redirect"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "HTTPS for Caddy reverse proxy"
+    from_port   = 443
+    to_port     = 443
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
@@ -637,10 +645,11 @@ resource "aws_security_group" "grafana_sg" {
 }
 
 resource "aws_instance" "grafana" {
-  ami                    = data.aws_ami.al2023_arm64.id
-  instance_type          = "t4g.micro"
-  iam_instance_profile   = aws_iam_instance_profile.grafana_ec2_profile.name
-  vpc_security_group_ids = [aws_security_group.grafana_sg.id]
+  ami                         = data.aws_ami.al2023_arm64.id
+  instance_type               = "t4g.micro"
+  iam_instance_profile        = aws_iam_instance_profile.grafana_ec2_profile.name
+  vpc_security_group_ids      = [aws_security_group.grafana_sg.id]
+  user_data_replace_on_change = true
 
   user_data = <<-EOF
               #!/bin/bash
@@ -649,16 +658,27 @@ resource "aws_instance" "grafana" {
               dnf install -y docker
               systemctl enable --now docker
               docker volume create grafana-storage || true
+              docker volume create caddy-data || true
+
               docker run -d --restart unless-stopped \
                 --name grafana \
-                -p 3000:3000 \
+                --network host \
                 -v grafana-storage:/var/lib/grafana \
+                -e GF_SERVER_HTTP_ADDR=127.0.0.1 \
+                -e GF_SERVER_ROOT_URL="https://ttc-data-dashboard.duckdns.org" \
                 -e GF_AUTH_ANONYMOUS_ENABLED=true \
                 -e GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer \
                 -e GF_AUTH_ANONYMOUS_ORG_NAME="Main Org." \
                 -e GF_SECURITY_VIEWERS_CAN_EDIT=false \
                 -e GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS="grafana-athena-datasource" \
                 grafana/grafana
+
+              docker run -d --restart unless-stopped \
+                --name caddy \
+                --network host \
+                -v caddy-data:/data \
+                caddy:alpine \
+                caddy reverse-proxy --from ttc-data-dashboard.duckdns.org --to 127.0.0.1:3000
               EOF
 
   tags = {

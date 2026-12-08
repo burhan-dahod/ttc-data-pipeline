@@ -157,5 +157,4 @@ jobs:
           TF_VAR_gold_image_tag: ${{ steps.filter.outputs.gold_dbt == 'true' && github.sha || 'latest' }}
         run: |
           cd terraform
-          terraform apply -auto-approve \
-            -replace="module.grafana_ec2.aws_instance.grafana"
+          terraform apply -auto-approve
