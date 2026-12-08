@@ -96,6 +96,7 @@ module "grafana_ec2" {
   gold_bucket_arn           = module.storage.gold_bucket_arn
   glue_gold_database_name   = var.glue_gold_database_name
   glue_silver_database_name = var.glue_silver_database_name
+  allowed_ssh_cidr          = var.allowed_ssh_cidr
 }
 
 === modules\bronze_static_gtfs_ingest\main.tf ===
@@ -654,8 +655,7 @@ resource "aws_instance" "grafana" {
                 -v grafana-storage:/var/lib/grafana \
                 -e GF_AUTH_ANONYMOUS_ENABLED=true \
                 -e GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer \
-                -e GF_AUTH_ANONYMOUS_ORG_NAME="Main Org" \
-                -e GF_AUTH_DISABLE_LOGIN_FORM=true \
+                -e GF_AUTH_ANONYMOUS_ORG_NAME="Main Org." \
                 -e GF_SECURITY_VIEWERS_CAN_EDIT=false \
                 -e GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS="grafana-athena-datasource" \
                 grafana/grafana
@@ -1725,5 +1725,11 @@ variable "gold_image_tag" {
   type        = string
   description = "Docker image tag for the Gold dbt Lambda container"
   default     = "latest"
+}
+
+variable "allowed_ssh_cidr" {
+  type        = string
+  description = "CIDR block allowed to SSH to the Grafana EC2 instance (e.g. your IP/32)"
+  default     = "0.0.0.0/0"
 }
 
