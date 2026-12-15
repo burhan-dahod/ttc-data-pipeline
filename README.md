@@ -8,7 +8,7 @@ An end-to-end cloud data engineering pipeline and real-time transit analytics da
 
 ## Architecture Overview
 
-![TTC Transit Operations Data Lakehouse & Public Dashboard Architecture](docs/architecture.png)
+![TTC Transit Operations Data Lakehouse & Public Dashboard Architecture](architecture.jpg)
 
 ### Pipeline Flow
 1. **Bronze Layer (Raw Ingestion)**
