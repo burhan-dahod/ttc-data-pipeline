@@ -12,17 +12,16 @@ An end-to-end cloud data engineering pipeline and real-time transit analytics da
 
 ### Pipeline Flow
 1. **Bronze Layer (Raw Ingestion)**
-   * **Real-Time Vehicle Telemetry:** An Amazon EventBridge rule (`rate(1 minute)`) triggers `ttc-bronze-vehicles-ingest-lambda` (Python 3.11) to poll TTC GTFS-RT vehicle positions and land raw partitioned payloads in Amazon S3 (`ttc-data-bronze-*`).
+   * **Real-Time Vehicle Telemetry:** An Amazon EventBridge rule (`rate(1 minute)`) triggers `ttc-bronze-vehicles-ingest-lambda` to poll TTC GTFS-RT vehicle positions and land raw partitioned payloads in Amazon S3 (`ttc-data-bronze-*`).
    * **Static GTFS Schedules:** A daily EventBridge schedule (`cron(0 6 * * ? *)`) triggers the Static GTFS Step Functions workflow (`ttc-static-gtfs-workflow`), invoking `ttc-bronze-static-gtfs-ingest-lambda` to fetch updated route, trip, stop, and calendar archives into S3 Bronze.
 2. **Silver Layer (Cleaned, Deduplicated & Partitioned Parquet)**
    * **Orchestrated Processing:** Hourly (`cron(5 * * * ? *)`) and daily AWS Step Functions state machines (`ttc-vehicles-workflow` and `ttc-static-gtfs-workflow`) invoke containerized Python Lambdas (`ttc-silver-vehicles-lambda` and `ttc-silver-static-gtfs-lambda`) deployed from Amazon ECR.
-   * **Catalog & Storage:** Raw feeds are cleaned, deduplicated, schema-enforced, and written to S3 Silver (`ttc-data-silver-*`) as Snappy-compressed Parquet partitioned by `silver_date` / `silver_hour` (`America/Toronto`) and `feed_version`, with partitions registered in the **AWS Glue Data Catalog (`ttc_silver_db`)**[cite: 6].
-3. **Gold Layer (Dimensional & Analytical Modeling with dbt)**[cite: 6]
-   * Step Functions triggers the containerized `ttc-gold-dbt-lambda` (`dbt-athena`) to build analytical and dimensional models in S3 Gold (`ttc-data-gold-*`) and register them in **`ttc_gold_db`**[cite: 6].
-   * High-frequency 1-minute telemetry micro-batches are compacted into consolidated analytical models to mitigate the S3 small-file problem and keep downstream Athena scans fast and cost-efficient[cite: 6, 7, 9].
+   * **Catalog & Storage:** Raw feeds are cleaned, deduplicated, schema-enforced, and written to S3 Silver (`ttc-data-silver-*`) as Snappy-compressed Parquet partitioned by `silver_date` / `silver_hour` (`America/Toronto`) and `feed_version`, with partitions registered in the **AWS Glue Data Catalog (`ttc_silver_db`)**.
+3. **Gold Layer (Dimensional & Analytical Modeling with dbt)**
+   * Step Functions triggers the containerized `ttc-gold-dbt-lambda` (`dbt-athena`) to build analytical and dimensional models in S3 Gold (`ttc-data-gold-*`) and register them in **`ttc_gold_db`**.
+   * High-frequency 1-minute telemetry micro-batches are compacted into consolidated analytical models to mitigate the S3 small-file problem and keep downstream Athena scans fast and cost-efficient.
 4. **Serving & Visualization**
-   * **Amazon Athena** executes SQL queries directly against `ttc_gold_db` (with a 7-day S3 lifecycle policy automatically expiring temporary files in `athena-staging/`)[cite: 6].
-   * **AWS EC2 (`t4g.micro`)** runs Dockerized **Grafana** (bound to `127.0.0.1:3000` with the `grafana-athena-datasource` plugin and anonymous `Viewer` access) behind a **Caddy** reverse proxy (`:80` / `:443`) managing automatic Let's Encrypt TLS certificates for `ttc-data-dashboard.duckdns.org` via Elastic IP `77.114.50.127`[cite: 6, 8].
+   * **Amazon Athena** executes SQL queries directly against `ttc_gold_db`.
 
 ---
 
