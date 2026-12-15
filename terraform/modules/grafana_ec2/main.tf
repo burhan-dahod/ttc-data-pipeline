@@ -153,7 +153,11 @@ resource "aws_instance" "grafana" {
   instance_type               = "t4g.micro"
   iam_instance_profile        = aws_iam_instance_profile.grafana_ec2_profile.name
   vpc_security_group_ids      = [aws_security_group.grafana_sg.id]
-  user_data_replace_on_change = true
+  user_data_replace_on_change = false
+
+  lifecycle {
+    ignore_changes = [ami]
+  }
 
   user_data = <<-EOF
               #!/bin/bash
