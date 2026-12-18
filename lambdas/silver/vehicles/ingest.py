@@ -253,27 +253,27 @@ def process_bronze_vehicles_event(event: dict | None = None):
               "header_timestamp": int(header_timestamp) if header_timestamp is not None else None,
 
               # Entity & Vehicle Attributes
-              "entity_id": clean_str(entity.get('id')),
-              "vehicle_id": clean_str(vehicle_info.get('id')),
-              "trip_id": clean_str(trip.get('tripId')),
-              "route_id": clean_str(trip.get('routeId')),
-              "trip_start_time": clean_str(trip.get('startTime')),
-              "trip_start_date": clean_str(trip.get('startDate')),
-              "schedule_relationship": clean_str(trip.get('scheduleRelationship')),
+              "entity_id": clean_str(entity.get("id")),
+              "vehicle_id": clean_str(vehicle_info.get("id")),
+              "trip_id": clean_str(trip.get("tripId")),
+              "route_id": clean_str(trip.get("routeId")),
+              "trip_start_time": clean_str(trip.get("startTime")),
+              "trip_start_date": clean_str(trip.get("startDate")),
+              "schedule_relationship": clean_str(trip.get("scheduleRelationship")),
 
               # Position Attributes (Casted to float)
               "latitude": float(lat) if lat is not None else None,
               "longitude": float(lon) if lon is not None else None,
-              "bearing": float(position.get('bearing')) if position.get('bearing') is not None else None,
-              "speed": float(position.get('speed')) if position.get('speed') is not None else None,
-              "odometer": float(position.get('odometer')) if position.get('odometer') is not None else None,
+              "bearing": float(position.get("bearing")) if position.get("bearing") is not None else None,
+              "speed": float(position.get("speed")) if position.get("speed") is not None else None,
+              "odometer": float(position.get("odometer")) if position.get("odometer") is not None else None,
 
               # Status & Stop Attributes
-              "current_stop_sequence": int(v.get('currentStopSequence')) if v.get('currentStopSequence') is not None else None,
-              "current_status": clean_str(v.get('currentStatus')),
-              "stop_id": clean_str(v.get('stopId')),
-              "occupancy_status": clean_str(v.get('occupancyStatus')),
-              "timestamp": int(v.get('timestamp')) if v.get('timestamp') is not None else None
+              "current_stop_sequence": int(v.get("currentStopSequence")) if v.get("currentStopSequence") is not None else None,
+              "current_status": clean_str(v.get("currentStatus")),
+              "stop_id": clean_str(v.get("stopId")),
+              "occupancy_status": clean_str(v.get("occupancyStatus")),
+              "timestamp": int(v.get("timestamp")) if v.get("timestamp") is not None else None,
           })
 
     df = pd.DataFrame(records)
@@ -309,74 +309,65 @@ def process_bronze_vehicles_event(event: dict | None = None):
     dim_feed_versions_df = load_glue_parquet_df("dim_feed_versions")
 
     grain_cols = ["vehicle_id", "timestamp"]
-    grouped_candidates = df.groupby(grain_cols, dropna=True, sort=False)
+    stop_cols = ["stop_id", "current_stop_sequence", "current_status"]
 
     # Drop exact duplicates and reset index
     df_dedup_exact = df.drop_duplicates().reset_index(drop=True)
 
-    stop_cols = ["stop_id", "current_stop_sequence", "current_status"]
-
     # Add row-level and group-level flags
     df_dedup_exact["has_stop_info"] = df_dedup_exact[stop_cols].notna().any(axis=1)
     df_dedup_exact["group_has_stop_info"] = (
-        df_dedup_exact.groupby(["vehicle_id", "timestamp"], dropna=True)["has_stop_info"]
+        df_dedup_exact.groupby(grain_cols, dropna=True)["has_stop_info"]
         .transform("any")
     )
 
-    # For groups with stop info, keep only rows that have stop info
-    # for all-NULL groups, keep the rows so we can retain one clean ping row
+    # For groups with stop info, keep only rows that have stop info;
+    # for all-NULL groups, keep one clean ping row so we don't lose the vehicle ping
     df_filtered = df_dedup_exact[
         df_dedup_exact["has_stop_info"] | (~df_dedup_exact["group_has_stop_info"])
     ].reset_index(drop=True)
 
-    # Collapse all-NULL groups down to a single row per (vehicle_id, timestamp)
     df_all_null_single = (
         df_filtered[~df_filtered["group_has_stop_info"]]
-        .drop_duplicates(subset=["vehicle_id", "timestamp"], keep="first")
+        .drop_duplicates(subset=grain_cols, keep="first")
+        .drop(columns=["has_stop_info", "group_has_stop_info"])
+        .reset_index(drop=True)
     )
-    df_with_stop_info = df_filtered[df_filtered["group_has_stop_info"]]
-
-    # Union back together and drop temporary helper columns
-    df_step2 = (
-        pd.concat([df_with_stop_info, df_all_null_single], ignore_index=True)
+    df_with_stop_info = (
+        df_filtered[df_filtered["group_has_stop_info"]]
         .drop(columns=["has_stop_info", "group_has_stop_info"])
         .reset_index(drop=True)
     )
 
-    df_step3 = df_with_stop_info.reset_index(drop=True).copy()
-
     # Count candidate rows and distinct stop_ids / sequences per (vehicle_id, timestamp)
-    grp = df_step3.groupby(grain_cols, dropna=True)
+    grp = df_with_stop_info.groupby(grain_cols, dropna=True)
 
+    df_step3 = df_with_stop_info.copy()
     df_step3["candidate_count"] = grp["stop_id"].transform("size")
     df_step3["distinct_stop_count"] = grp["stop_id"].transform(lambda s: s.nunique(dropna=True))
     df_step3["distinct_seq_count"] = grp["current_stop_sequence"].transform(lambda s: s.nunique(dropna=True))
     df_step3["min_seq"] = grp["current_stop_sequence"].transform("min")
     df_step3["max_seq"] = grp["current_stop_sequence"].transform("max")
 
-    # Check if sequences form an adjacent k -> k+1 boundary handoff
-    # (e.g., 2 distinct sequences where max_seq - min_seq == 1)
     is_adjacent_boundary = (
         (df_step3["candidate_count"] > 1)
         & (df_step3["distinct_seq_count"] == 2)
         & ((df_step3["max_seq"] - df_step3["min_seq"]) == 1)
     )
-
-    # Assign a clear classification label per row/group
     has_collision = df_step3["candidate_count"] > 1
 
     df_step3["collision_type"] = "single_candidate"
     df_step3.loc[has_collision & is_adjacent_boundary, "collision_type"] = "boundary_mapping"
     df_step3.loc[has_collision & (~is_adjacent_boundary), "collision_type"] = "multi_stop_collision"
 
-    df_step4 = df_step3.copy()
+    # Preserve original row index before cross-joining against dim_feed_versions
+    df_step4 = df_step3.reset_index(drop=True).copy()
+    df_step4["_orig_idx"] = df_step4.index
 
-    # Normalize ping date/timestamp for matching against dim_feed_versions_df
     ping_ts = pd.to_datetime(df_step4["timestamp"], unit="s", utc=True)
     df_step4["ping_ts"] = ping_ts
-    df_step4["_ping_date"] = ping_ts.dt.normalize()  # midnight UTC date if registry uses dates
+    df_step4["_ping_date"] = ping_ts.dt.normalize()
 
-    # Match each ping to its active feed_version via date/timestamp window
     feeds = dim_feed_versions_df.copy()
     feeds["start_date"] = pd.to_datetime(feeds["feed_start_date"], utc=True).dt.normalize()
     feeds["end_date"] = pd.to_datetime(feeds["feed_end_date"], utc=True).dt.normalize()
@@ -384,42 +375,63 @@ def process_bronze_vehicles_event(event: dict | None = None):
     df_step4["_join_key"] = 1
     feeds["_join_key"] = 1
 
-    matched = df_step4.merge(feeds, on="_join_key", how="left")
+    matched = df_step4.merge(
+        feeds[["_join_key", "feed_version", "start_date", "end_date"]],
+        on="_join_key",
+        how="left",
+        suffixes=("", "_feed"),
+    )
+
     in_window = (matched["_ping_date"] >= matched["start_date"]) & (
         matched["end_date"].isna() | (matched["_ping_date"] < matched["end_date"])
     )
 
-    # Keep matched feed_version per original row index; fallback to earliest feed if before first start_date
-    df_step4["feed_version"] = np.nan
-    df_step4["feed_version"] = df_step4["feed_version"].astype("string")
-
-    valid_matches = matched[in_window]
-    df_step4.loc[valid_matches["_orig_idx"] if "_orig_idx" in valid_matches else valid_matches.index, "feed_version"] = (
-        valid_matches["feed_version"].values
+    feed_col = "feed_version_feed" if "feed_version_feed" in matched.columns else "feed_version"
+    valid_matches = (
+        matched.loc[in_window, ["_orig_idx", feed_col, "start_date"]]
+        .sort_values("start_date", ascending=False)
+        .drop_duplicates(subset=["_orig_idx"], keep="first")
     )
 
+    df_step4["feed_version"] = pd.Series(pd.NA, index=df_step4.index, dtype="string")
+    if not valid_matches.empty:
+      df_step4.loc[valid_matches["_orig_idx"], "feed_version"] = (
+          valid_matches[feed_col].astype("string").values
+      )
+
+    # Fallback to earliest registered feed_version if a ping predates all feed_start_date values
+    missing_feed_mask = df_step4["feed_version"].isna()
+    if missing_feed_mask.any() and not feeds.empty:
+      earliest_feed = (
+          feeds.sort_values("start_date", ascending=True)
+          .iloc[0]["feed_version"]
+      )
+      df_step4.loc[missing_feed_mask, "feed_version"] = str(earliest_feed)
+
     # Join stop_lat and stop_lon on (feed_version, stop_id)
+    stops_lookup = stops_df[["feed_version", "stop_id", "stop_lat", "stop_lon"]].copy()
+    stops_lookup["feed_version"] = stops_lookup["feed_version"].astype("string")
+    stops_lookup["stop_id"] = stops_lookup["stop_id"].astype("string")
+
     df_step4 = df_step4.merge(
-        stops_df[["feed_version", "stop_id", "stop_lat", "stop_lon"]],
+        stops_lookup,
         on=["feed_version", "stop_id"],
         how="left",
-    ).drop(columns=["_ping_date", "_join_key"])
+    ).drop(columns=["_ping_date", "_join_key", "_orig_idx"])
 
     df_step4["stop_distance_m"] = haversine_meters(
-      df_step4["latitude"],
-      df_step4["longitude"],
-      df_step4["stop_lat"],
-      df_step4["stop_lon"],
-  )
+        df_step4["latitude"],
+        df_step4["longitude"],
+        df_step4["stop_lat"],
+        df_step4["stop_lon"],
+    )
 
-    # Smaller distance = higher score (use large penalty if stop coordinates weren't found)
     df_step4["spatial_score"] = np.where(
         df_step4["collision_type"] == "multi_stop_collision",
         -df_step4["stop_distance_m"].fillna(1e9),
         0.0,
     )
 
-    # Boundary score for boundary_mapping: favor higher stop sequence (k -> k+1 forward progression)
     seq_num = pd.to_numeric(df_step4["current_stop_sequence"], errors="coerce")
     df_step4["_seq_num"] = seq_num
 
@@ -432,7 +444,6 @@ def process_bronze_vehicles_event(event: dict | None = None):
         0.0,
     )
 
-    # Combine spatial_score (multi_stop_collision) and boundary_score (boundary_mapping)
     df_step4["candidate_score"] = np.select(
         [
             df_step4["collision_type"] == "boundary_mapping",
@@ -445,7 +456,6 @@ def process_bronze_vehicles_event(event: dict | None = None):
         default=0.0,
     )
 
-    # Deterministic tie-breakers when candidate_score is equal
     status_priority = (
         df_step4["current_status"]
         .astype("string")
@@ -456,19 +466,17 @@ def process_bronze_vehicles_event(event: dict | None = None):
     df_step4["_status_priority"] = status_priority
     df_step4["_stop_id_tiebreak"] = df_step4["stop_id"].astype("string").fillna("")
 
-    # Rank candidates within each (vehicle_id, timestamp) and keep the single winning row
     df_resolved_stops = (
         df_step4.sort_values(
             by=["candidate_score", "_status_priority", "_seq_num", "_stop_id_tiebreak"],
             ascending=[False, False, False, True],
             na_position="last",
-            kind="mergesort",  # preserves relative order on exact ties
+            kind="mergesort",
         )
-        .drop_duplicates(subset=["vehicle_id", "timestamp"], keep="first")
+        .drop_duplicates(subset=grain_cols, keep="first")
         .reset_index(drop=True)
     )
 
-    # Drop temporary scoring/classification helper columns before unioning with all-NULL pings
     helper_cols = [
         "candidate_score",
         "boundary_score",
@@ -492,7 +500,7 @@ def process_bronze_vehicles_event(event: dict | None = None):
         columns=[c for c in helper_cols if c in df_resolved_stops.columns]
     )
 
-    # Union back the collapsed all-NULL stop-info pings from Step 2
+    # Union back the collapsed all-NULL stop-info pings
     df_silver_resolved = pd.concat(
         [df_resolved_stops, df_all_null_single],
         ignore_index=True,
@@ -505,7 +513,6 @@ def process_bronze_vehicles_event(event: dict | None = None):
     df_silver_resolved["silver_date"] = ts_et.dt.strftime("%Y-%m-%d")
     df_silver_resolved["silver_hour"] = ts_et.dt.strftime("%H")
 
-    # Define a strict PyArrow schema for the silver vehicle table
     silver_schema = pa.schema([
         ("entity_id", pa.string()),
         ("vehicle_id", pa.string()),
@@ -528,7 +535,6 @@ def process_bronze_vehicles_event(event: dict | None = None):
         ("silver_hour", pa.string()),
     ])
 
-    # After creating pandas DataFrame and cleaning values
     table = pa.Table.from_pandas(df_silver_resolved, schema=silver_schema, preserve_index=False)
 
     silver_root = (
@@ -550,11 +556,11 @@ def process_bronze_vehicles_event(event: dict | None = None):
     register_vehicle_partitions(SILVER_BUCKET_NAME, written_partitions)
 
     return {
-    "statusCode": 200,
-    "rows_written": int(table.num_rows),
-    "t_start": t_start,
-    "t_end": t_end,
-}
+        "statusCode": 200,
+        "rows_written": int(table.num_rows),
+        "t_start": t_start,
+        "t_end": t_end,
+    }
 
   except Exception as e:
     print(f"ERROR processing EventBridge vehicle event: {str(e)}")
